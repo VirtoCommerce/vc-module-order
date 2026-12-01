@@ -743,7 +743,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        private byte[] GeneratePdf(string htmlContent)
+        protected virtual byte[] GeneratePdf(string htmlContent)
         {
             var doc = new HtmlToPdfDocument
             {
@@ -755,7 +755,15 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Objects = {
                     new ObjectSettings {
                         HtmlContent = htmlContent,
-                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize },
+                        WebSettings = {
+                            DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
+                            MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
+                            LoadImages = htmlToPdfOptions.Value.LoadImages,
+                            EnableJavascript = htmlToPdfOptions.Value.EnableJavascript,
+                        },
+                        LoadSettings = {
+                            BlockLocalFileAccess = htmlToPdfOptions.Value.BlockLocalFileAccess,
+                        },
                     }
                 }
             };
