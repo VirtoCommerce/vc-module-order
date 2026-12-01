@@ -12,5 +12,7 @@ namespace VirtoCommerce.OrdersModule.Core.Model
         public bool BlockLocalFileAccess { get; set; } = true;
         public bool LoadImages { get; set; } = false;
         public bool EnableJavascript { get; set; } = false;
+        //routes all outbound requests through an address nothing listens on, so they fail instead of reaching the network
+        public string Proxy { get; set; } = "127.0.0.1:1";
     }
 }

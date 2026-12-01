@@ -763,6 +763,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         },
                         LoadSettings = {
                             BlockLocalFileAccess = htmlToPdfOptions.Value.BlockLocalFileAccess,
+                            Proxy = htmlToPdfOptions.Value.Proxy,
                         },
                     }
                 }

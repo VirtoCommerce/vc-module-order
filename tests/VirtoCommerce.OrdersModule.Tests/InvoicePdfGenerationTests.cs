@@ -51,6 +51,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
             objectSettings.WebSettings.LoadImages.Should().BeFalse("remote image loading must stay disabled to prevent SSRF");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
+            objectSettings.LoadSettings.Proxy.Should().NotBeNullOrEmpty("outbound requests must be routed through an unreachable proxy to block SSRF via non-image elements (e.g. iframe, CSS url())");
         }
 
         [Fact]
@@ -69,6 +70,7 @@ namespace VirtoCommerce.OrdersModule.Tests
                 BlockLocalFileAccess = false,
                 LoadImages = true,
                 EnableJavascript = true,
+                Proxy = string.Empty,
             };
 
             var controller = CreateController(converterMock.Object, options);
@@ -81,6 +83,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().Be(options.BlockLocalFileAccess);
             objectSettings.WebSettings.LoadImages.Should().Be(options.LoadImages);
             objectSettings.WebSettings.EnableJavascript.Should().Be(options.EnableJavascript);
+            objectSettings.LoadSettings.Proxy.Should().Be(options.Proxy);
         }
 
         private static OrderModuleControllerMock CreateController(IConverter converter, HtmlToPdfOptions htmlToPdfOptions)
