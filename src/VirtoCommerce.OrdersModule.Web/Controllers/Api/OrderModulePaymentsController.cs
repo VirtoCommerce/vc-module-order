@@ -156,7 +156,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             }
             var searchCriteria = AbstractTypeFactory<PaymentSearchCriteria>.TryCreateInstance();
             searchCriteria.Ids = ids;
-            searchCriteria.Take = ids.Length; // the default page size (20) would silently skip the rest of a larger request
+            searchCriteria.Take = ids.Length;
             var authorizationResult = await authorizationService.AuthorizeAsync(User, searchCriteria, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Delete));
             if (!authorizationResult.Succeeded)
             {
