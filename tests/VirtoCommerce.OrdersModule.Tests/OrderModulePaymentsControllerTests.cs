@@ -127,5 +127,28 @@ namespace VirtoCommerce.OrdersModule.Tests
             _paymentServiceMock.Verify(x => x.DeleteAsync(
                 It.Is<string[]>(ids => ids.SequenceEqual(requestedIds))), Times.Once);
         }
+
+        [Fact]
+        public async Task DeleteOrderPaymentsByIds_MoreIdsThanDefaultPageSize_SearchesForAllOfThem()
+        {
+            // Arrange
+            SetupAuthorization(succeeded: true);
+            var requestedIds = Enumerable.Range(1, 25).Select(i => $"payment-{i}").ToArray();
+            _paymentServiceMock
+                .Setup(x => x.SearchAsync(It.Is<PaymentSearchCriteria>(c => c.Take >= requestedIds.Length)))
+                .ReturnsAsync(new PaymentSearchResult
+                {
+                    Results = [.. requestedIds.Select(id => new PaymentIn { Id = id })],
+                });
+            var controller = CreateController();
+
+            // Act
+            var result = await controller.DeleteOrderPaymentsByIds(requestedIds);
+
+            // Assert
+            result.Should().BeOfType<OkResult>();
+            _paymentServiceMock.Verify(x => x.DeleteAsync(
+                It.Is<string[]>(ids => ids.SequenceEqual(requestedIds))), Times.Once);
+        }
     }
 }
