@@ -151,13 +151,14 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         [Route("")]
         public async Task<ActionResult> DeleteOrderPaymentsByIds([FromQuery] string[] ids)
         {
-            if (ids == null)
+            if (ids.IsNullOrEmpty())
             {
                 return BadRequest($"{nameof(ids)} is required");
             }
             var searchCriteria = AbstractTypeFactory<PaymentSearchCriteria>.TryCreateInstance();
             searchCriteria.Ids = ids;
-            var authorizationResult = await authorizationService.AuthorizeAsync(User, searchCriteria, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Read));
+            searchCriteria.Take = ids.Length;
+            var authorizationResult = await authorizationService.AuthorizeAsync(User, searchCriteria, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Delete));
             if (!authorizationResult.Succeeded)
             {
                 return Forbid();
