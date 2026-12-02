@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using DinkToPdf;
 using DinkToPdf.Contracts;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using Moq;
 using VirtoCommerce.CartModule.Core.Services;
 using VirtoCommerce.CoreModule.Core.Common;
 using VirtoCommerce.NotificationsModule.Core.Services;
+using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Web.Controllers.Api;
@@ -29,7 +31,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             "</body></html>";
 
         [Fact]
-        public void GeneratePdf_WithDefaultOptions_BlocksLocalFileAccessAndRemoteContent()
+        public async Task GeneratePdf_WithDefaultSettings_BlocksLocalFileAccessAndRemoteContent()
         {
             // Arrange
             HtmlToPdfDocument capturedDocument = null;
@@ -39,10 +41,14 @@ namespace VirtoCommerce.OrdersModule.Tests
                 .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
                 .Returns([]);
 
-            var controller = CreateController(converterMock.Object, new HtmlToPdfOptions());
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(
+                blockLocalFileAccess: true,
+                loadImages: false,
+                enableJavascript: false,
+                proxy: "127.0.0.1:1"));
 
             // Act
-            controller.GeneratePdfMock(MaliciousHtmlContent);
+            await controller.GeneratePdfMock(MaliciousHtmlContent);
 
             // Assert
             capturedDocument.Should().NotBeNull();
@@ -55,7 +61,7 @@ namespace VirtoCommerce.OrdersModule.Tests
         }
 
         [Fact]
-        public void GeneratePdf_WithNonDefaultOptions_PassesThemToConverter()
+        public async Task GeneratePdf_WithNonDefaultSettings_PassesThemToConverter()
         {
             // Arrange
             HtmlToPdfDocument capturedDocument = null;
@@ -65,28 +71,47 @@ namespace VirtoCommerce.OrdersModule.Tests
                 .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
                 .Returns([]);
 
-            var options = new HtmlToPdfOptions
-            {
-                BlockLocalFileAccess = false,
-                LoadImages = true,
-                EnableJavascript = true,
-                Proxy = string.Empty,
-            };
+            const bool blockLocalFileAccess = false;
+            const bool loadImages = true;
+            const bool enableJavascript = true;
+            const string proxy = "";
 
-            var controller = CreateController(converterMock.Object, options);
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(
+                blockLocalFileAccess,
+                loadImages,
+                enableJavascript,
+                proxy));
 
             // Act
-            controller.GeneratePdfMock(MaliciousHtmlContent);
+            await controller.GeneratePdfMock(MaliciousHtmlContent);
 
             // Assert
             var objectSettings = capturedDocument.Objects[0];
-            objectSettings.LoadSettings.BlockLocalFileAccess.Should().Be(options.BlockLocalFileAccess);
-            objectSettings.WebSettings.LoadImages.Should().Be(options.LoadImages);
-            objectSettings.WebSettings.EnableJavascript.Should().Be(options.EnableJavascript);
-            objectSettings.LoadSettings.Proxy.Should().Be(options.Proxy);
+            objectSettings.LoadSettings.BlockLocalFileAccess.Should().Be(blockLocalFileAccess);
+            objectSettings.WebSettings.LoadImages.Should().Be(loadImages);
+            objectSettings.WebSettings.EnableJavascript.Should().Be(enableJavascript);
+            objectSettings.LoadSettings.Proxy.Should().Be(proxy);
         }
 
-        private static OrderModuleControllerMock CreateController(IConverter converter, HtmlToPdfOptions htmlToPdfOptions)
+        private static ISettingsManager CreateSettingsManager(bool blockLocalFileAccess, bool loadImages, bool enableJavascript, string proxy)
+        {
+            var settingsManagerMock = new Mock<ISettingsManager>();
+            settingsManagerMock
+                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfBlockLocalFileAccess.Name, null, null))
+                .ReturnsAsync(new ObjectSettingEntry { Value = blockLocalFileAccess });
+            settingsManagerMock
+                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfLoadImages.Name, null, null))
+                .ReturnsAsync(new ObjectSettingEntry { Value = loadImages });
+            settingsManagerMock
+                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfEnableJavascript.Name, null, null))
+                .ReturnsAsync(new ObjectSettingEntry { Value = enableJavascript });
+            settingsManagerMock
+                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfProxy.Name, null, null))
+                .ReturnsAsync(new ObjectSettingEntry { Value = proxy });
+            return settingsManagerMock.Object;
+        }
+
+        private static OrderModuleControllerMock CreateController(IConverter converter, ISettingsManager settingsManager)
         {
             return new OrderModuleControllerMock(
                 Mock.Of<ICustomerOrderService>(),
@@ -105,10 +130,10 @@ namespace VirtoCommerce.OrdersModule.Tests
                 Mock.Of<IAuthorizationService>(),
                 converter,
                 Mock.Of<IConfiguration>(),
-                Options.Create(htmlToPdfOptions),
+                Options.Create(new HtmlToPdfOptions()),
                 Options.Create(new OutputJsonSerializerSettings()),
                 Mock.Of<FluentValidation.IValidator<CustomerOrder>>(),
-                Mock.Of<ISettingsManager>(),
+                settingsManager,
                 Mock.Of<IPaymentRequestConverter>(),
                 Mock.Of<ICustomerOrderPaymentService>());
         }
@@ -160,7 +185,7 @@ namespace VirtoCommerce.OrdersModule.Tests
                 paymentRequestConverter,
                 customerOrderPaymentService)
         {
-            public byte[] GeneratePdfMock(string htmlContent)
+            public Task<byte[]> GeneratePdfMock(string htmlContent)
             {
                 return GeneratePdf(htmlContent);
             }

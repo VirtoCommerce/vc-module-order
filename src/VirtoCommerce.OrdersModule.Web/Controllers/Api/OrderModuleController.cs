@@ -640,7 +640,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new InvalidOperationException("Document could not be rendered because InvoiceEmailNotification template is empty.");
             }
 
-            var result = GeneratePdf(message.Body);
+            var result = await GeneratePdf(message.Body);
 
             return new FileContentResult(result, "application/pdf");
         }
@@ -743,8 +743,13 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        protected virtual byte[] GeneratePdf(string htmlContent)
+        protected virtual async Task<byte[]> GeneratePdf(string htmlContent)
         {
+            var loadImages = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfLoadImages);
+            var enableJavascript = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfEnableJavascript);
+            var blockLocalFileAccess = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfBlockLocalFileAccess);
+            var proxy = await settingsManager.GetValueAsync<string>(ModuleConstants.Settings.General.InvoicePdfProxy);
+
             var doc = new HtmlToPdfDocument
             {
                 GlobalSettings = {
@@ -758,12 +763,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
-                            LoadImages = htmlToPdfOptions.Value.LoadImages,
-                            EnableJavascript = htmlToPdfOptions.Value.EnableJavascript,
+                            LoadImages = loadImages,
+                            EnableJavascript = enableJavascript,
                         },
                         LoadSettings = {
-                            BlockLocalFileAccess = htmlToPdfOptions.Value.BlockLocalFileAccess,
-                            Proxy = htmlToPdfOptions.Value.Proxy,
+                            BlockLocalFileAccess = blockLocalFileAccess,
+                            Proxy = proxy,
                         },
                     }
                 }

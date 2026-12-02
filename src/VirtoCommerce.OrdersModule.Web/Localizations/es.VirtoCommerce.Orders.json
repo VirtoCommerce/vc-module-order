@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Período de estadísticas del panel (meses)",
       "description": "Define el número de meses a incluir en los cálculos de estadísticas del panel. El valor predeterminado es 12 meses"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "Bloquear el acceso a archivos locales en el PDF de factura",
+      "description": "Impide que el renderizador del PDF de factura lea archivos locales en el servidor"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "Cargar imágenes en el PDF de factura",
+      "description": "Permite que el renderizador del PDF de factura cargue imágenes desde URLs externas. Manténgalo deshabilitado para evitar la falsificación de solicitudes del lado del servidor"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "Habilitar JavaScript en el PDF de factura",
+      "description": "Permite que el renderizador del PDF de factura ejecute JavaScript incrustado en el HTML renderizado"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "Dirección de proxy para el PDF de factura",
+      "description": "Enruta las solicitudes salientes del renderizador del PDF de factura a través de esta dirección de proxy. Una dirección inalcanzable bloquea por completo el acceso a la red"
     }
   },
   "module": {

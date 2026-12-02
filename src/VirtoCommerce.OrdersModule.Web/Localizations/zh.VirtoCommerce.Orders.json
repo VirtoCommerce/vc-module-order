@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "仪表板统计范围（月）",
       "description": "定义仪表板统计计算中包含的月数。默认为12个月"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "阻止发票PDF中的本地文件访问",
+      "description": "阻止发票PDF渲染器读取服务器上的本地文件"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "在发票PDF中加载图片",
+      "description": "允许发票PDF渲染器从外部URL加载图片。保持禁用可防止服务器端请求伪造（SSRF）"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "在发票PDF中启用JavaScript",
+      "description": "允许发票PDF渲染器执行嵌入在渲染后HTML中的JavaScript"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "发票PDF代理地址",
+      "description": "将发票PDF渲染器的出站请求通过此代理地址路由。不可达的地址会完全阻止网络访问"
     }
   },
   "module": {

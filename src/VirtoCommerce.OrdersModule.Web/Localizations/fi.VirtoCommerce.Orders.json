@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Koontinäytön tilastojen aikaväli (kuukautta)",
       "description": "Määrittää, montako kuukautta koontinäytön tilastoihin sisällytetään. Oletus on 12 kuukautta"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "Estä paikallisten tiedostojen käyttö laskun PDF:ssä",
+      "description": "Estää laskun PDF-muodostimen lukemasta paikallisia tiedostoja palvelimelta"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "Lataa kuvat laskun PDF:ään",
+      "description": "Sallii laskun PDF-muodostimen ladata kuvia ulkoisista URL-osoitteista. Pidä pois käytöstä estääksesi palvelinpuolen pyyntöjen väärentämisen (SSRF)"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "Ota JavaScript käyttöön laskun PDF:ssä",
+      "description": "Sallii laskun PDF-muodostimen suorittaa renderöityyn HTML:ään upotettua JavaScriptiä"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "Laskun PDF:n välityspalvelimen osoite",
+      "description": "Ohjaa laskun PDF-muodostimen lähtevät pyynnöt tämän välityspalvelimen osoitteen kautta. Tavoittamaton osoite estää verkkoyhteyden kokonaan"
     }
   },
   "module": {

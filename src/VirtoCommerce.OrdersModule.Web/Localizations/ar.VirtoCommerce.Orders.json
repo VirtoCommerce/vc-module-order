@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "نطاق إحصاءات لوحة المعلومات (بالأشهر)",
       "description": "يحدد عدد الأشهر المضمّنة في حسابات إحصاءات لوحة المعلومات. القيمة الافتراضية 12 شهرًا"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "حظر الوصول إلى الملفات المحلية في PDF الفاتورة",
+      "description": "يمنع مُصيّر PDF الفاتورة من قراءة الملفات المحلية على الخادم"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "تحميل الصور في PDF الفاتورة",
+      "description": "يسمح لمُصيّر PDF الفاتورة بتحميل الصور من عناوين URL خارجية. اتركه معطلاً لمنع تزوير الطلبات من جانب الخادم"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "تفعيل JavaScript في PDF الفاتورة",
+      "description": "يسمح لمُصيّر PDF الفاتورة بتنفيذ JavaScript المضمّن في HTML المُصيَّر"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "عنوان الوكيل (Proxy) لـ PDF الفاتورة",
+      "description": "يوجّه الطلبات الصادرة من مُصيّر PDF الفاتورة عبر عنوان الوكيل هذا. يؤدي عنوان غير قابل للوصول إلى حظر الوصول إلى الشبكة تمامًا"
     }
   },
   "module": {

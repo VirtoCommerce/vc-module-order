@@ -640,6 +640,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Période des statistiques du tableau de bord (mois)",
       "description": "Définit le nombre de mois à inclure dans les calculs des statistiques du tableau de bord. La valeur par défaut est de 12 mois"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "Bloquer l'accès aux fichiers locaux dans le PDF de facture",
+      "description": "Empêche le moteur de rendu du PDF de facture de lire des fichiers locaux sur le serveur"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "Charger les images dans le PDF de facture",
+      "description": "Permet au moteur de rendu du PDF de facture de charger des images depuis des URL externes. Laisser désactivé pour éviter les attaques SSRF (Server-Side Request Forgery)"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "Activer JavaScript dans le PDF de facture",
+      "description": "Permet au moteur de rendu du PDF de facture d'exécuter du JavaScript intégré dans le HTML rendu"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "Adresse du proxy pour le PDF de facture",
+      "description": "Achemine les requêtes sortantes du moteur de rendu du PDF de facture via cette adresse de proxy. Une adresse inaccessible bloque entièrement l'accès réseau"
     }
   },
   "module": {

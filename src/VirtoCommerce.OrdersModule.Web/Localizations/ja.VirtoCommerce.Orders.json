@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "ダッシュボード統計の範囲（月）",
       "description": "ダッシュボード統計計算に含める月数を定義します。デフォルトは12ヶ月です"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "請求書PDFでのローカルファイルアクセスをブロック",
+      "description": "請求書PDFレンダラーがサーバー上のローカルファイルを読み取ることを防止します"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "請求書PDFで画像を読み込む",
+      "description": "請求書PDFレンダラーが外部URLから画像を読み込むことを許可します。サーバーサイドリクエストフォージェリを防ぐため無効のままにしてください"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "請求書PDFでJavaScriptを有効にする",
+      "description": "請求書PDFレンダラーがレンダリングされたHTMLに埋め込まれたJavaScriptを実行することを許可します"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "請求書PDFのプロキシアドレス",
+      "description": "請求書PDFレンダラーの送信リクエストをこのプロキシアドレス経由でルーティングします。到達不能なアドレスはネットワークアクセスを完全にブロックします"
     }
   },
   "module": {

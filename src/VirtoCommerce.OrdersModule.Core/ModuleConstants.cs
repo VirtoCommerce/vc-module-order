@@ -304,6 +304,38 @@ namespace VirtoCommerce.OrdersModule.Core
                     DefaultValue = 12,
                 };
 
+                public static SettingDescriptor InvoicePdfBlockLocalFileAccess { get; } = new SettingDescriptor
+                {
+                    Name = "Order.Invoice.Pdf.BlockLocalFileAccess",
+                    GroupName = "Orders|Invoice",
+                    ValueType = SettingValueType.Boolean,
+                    DefaultValue = true,
+                };
+
+                public static SettingDescriptor InvoicePdfLoadImages { get; } = new SettingDescriptor
+                {
+                    Name = "Order.Invoice.Pdf.LoadImages",
+                    GroupName = "Orders|Invoice",
+                    ValueType = SettingValueType.Boolean,
+                    DefaultValue = false,
+                };
+
+                public static SettingDescriptor InvoicePdfEnableJavascript { get; } = new SettingDescriptor
+                {
+                    Name = "Order.Invoice.Pdf.EnableJavascript",
+                    GroupName = "Orders|Invoice",
+                    ValueType = SettingValueType.Boolean,
+                    DefaultValue = false,
+                };
+
+                public static SettingDescriptor InvoicePdfProxy { get; } = new SettingDescriptor
+                {
+                    Name = "Order.Invoice.Pdf.Proxy",
+                    GroupName = "Orders|Invoice",
+                    ValueType = SettingValueType.ShortText,
+                    DefaultValue = "127.0.0.1:1",
+                };
+
                 public static IEnumerable<SettingDescriptor> AllSettings
                 {
                     get
@@ -332,6 +364,10 @@ namespace VirtoCommerce.OrdersModule.Core
                         yield return MaxOrderDocumentCount;
                         yield return DashboardStatisticsEnabled;
                         yield return DashboardStatisticsRangeMonths;
+                        yield return InvoicePdfBlockLocalFileAccess;
+                        yield return InvoicePdfLoadImages;
+                        yield return InvoicePdfEnableJavascript;
+                        yield return InvoicePdfProxy;
                     }
                 }
             }

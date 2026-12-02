@@ -639,6 +639,22 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Dashboard-Statistik Zeitraum (Monate)",
       "description": "Definiert die Anzahl der Monate, die in die Dashboard-Statistikberechnungen einbezogen werden. Standard ist 12 Monate"
+    },
+    "Order.Invoice.Pdf.BlockLocalFileAccess": {
+      "title": "Lokalen Dateizugriff in der Rechnungs-PDF blockieren",
+      "description": "Verhindert, dass der Rechnungs-PDF-Renderer lokale Dateien auf dem Server liest"
+    },
+    "Order.Invoice.Pdf.LoadImages": {
+      "title": "Bilder in Rechnungs-PDF laden",
+      "description": "Erlaubt dem Rechnungs-PDF-Renderer, Bilder von externen URLs zu laden. Deaktiviert lassen, um Server-Side Request Forgery zu verhindern"
+    },
+    "Order.Invoice.Pdf.EnableJavascript": {
+      "title": "JavaScript in Rechnungs-PDF aktivieren",
+      "description": "Erlaubt dem Rechnungs-PDF-Renderer, in das gerenderte HTML eingebettetes JavaScript auszuführen"
+    },
+    "Order.Invoice.Pdf.Proxy": {
+      "title": "Proxy-Adresse für Rechnungs-PDF",
+      "description": "Leitet ausgehende Anfragen des Rechnungs-PDF-Renderers über diese Proxy-Adresse. Eine nicht erreichbare Adresse blockiert den Netzwerkzugriff vollständig"
     }
   },
   "module": {
