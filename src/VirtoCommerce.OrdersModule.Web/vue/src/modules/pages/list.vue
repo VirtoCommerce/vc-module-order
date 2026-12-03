@@ -259,12 +259,12 @@ watch([sortExpression, searchValue, () => pagination.skip], debounce(load, 300))
 const reload = () => load();
 
 async function deleteOrders(orders: CustomerOrder[]) {
-  if (await showConfirmation(t("ORDERS.ALERTS.DELETE_CONFIRMATION", { count: orders.length }))) {
-    await closeChildren();
+  await closeChildren(async () => {
+    if (!(await showConfirmation(t("ORDERS.ALERTS.DELETE_CONFIRMATION", { count: orders.length })))) return;
     await removeItems(orders.map((x) => x.id!));
     selection.value = [];
     await reload();
-  }
+  });
 }
 
 const ownToolbar = ref<IBladeToolbar[]>([
