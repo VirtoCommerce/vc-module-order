@@ -35,9 +35,7 @@
         always-visible
       >
         <template #body="{ data: order }">
-          <div class="tw-inline-flex">
-            <VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus>
-          </div>
+          <VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus>
         </template>
       </VcColumn>
       <VcColumn
@@ -45,9 +43,8 @@
         :title="$t('ORDERS.PAGES.LIST.COLUMNS.CREATED_DATE')"
         min-width="120px"
         sortable
-      >
-        <template #body="{ data }"><DateTimeCell :value="data.createdDate" /></template>
-      </VcColumn>
+        type="datetime"
+      />
       <VcColumn
         id="total"
         :title="$t('ORDERS.PAGES.LIST.COLUMNS.TOTAL')"
@@ -64,7 +61,6 @@
 </template>
 
 <script setup lang="ts">
-import DateTimeCell from "../components/DateTimeCell.vue";
 // the orders list the AngularJS customer/organization widget opens (customerOrderListController with searchCriteria)
 import {
   useBlade,

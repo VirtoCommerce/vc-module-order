@@ -116,8 +116,9 @@
         <VcRow class="tw-gap-4">
           <VcCol>
             <VcField
+              type="datetime"
               :label="$t('ORDERS.PAGES.DETAILS.FIELDS.CREATED')"
-              :model-value="dateTime(item.createdDate)"
+              :model-value="item.createdDate"
             />
           </VcCol>
           <VcCol>
@@ -313,8 +314,6 @@
 </template>
 
 <script setup lang="ts">
-import { useDateTime } from "../utils/dateTime";
-
 /**
  * Extension point "orders-details-toolbar": other modules add toolbar commands to the order blade
  * (legacy: toolbarService.register(..., "virtoCommerce.orderModule.operationDetailController") for the order, e.g.
@@ -379,9 +378,6 @@ import { useToolbarExtensions, type ToolbarCommand } from "../utils/extensionToo
 import { statusVariant } from "../utils/status";
 import { employeeName, getMemberByUserId, searchEmployees, type NamedEntity } from "../api";
 import type { CustomerOrder, OrderLineItem } from "../../api_client/virtocommerce.orders";
-
-// Created with its time, in the user's regional format and time zone (VCST-6559)
-const { dateTime } = useDateTime();
 
 defineBlade({
   url: "/order",
@@ -542,9 +538,8 @@ const ownToolbar = ref<IBladeToolbar[]>([
     async clickHandler() {
       if (await showConfirmation(t("ORDERS.ALERTS.DELETE_ORDER_CONFIRMATION", { number: item.value.number }))) {
         await deleteItem();
-        form.setBaseline();
         await callParent("reload").catch(() => undefined);
-        await closeSelf();
+        await closeSelf({ force: true });
       }
     },
   },
@@ -593,12 +588,7 @@ const openOrganization = () =>
   item.value.organizationId &&
   openMember(async () => ({ id: item.value.organizationId, memberType: "Organization" }));
 
-function openLineItem(event: { data: OrderLineItem; originalEvent?: Event }) {
-  // a click into an inline-editable cell edits it (the AngularJS inputs stopped propagation too)
-  // (composedPath: the clicked cell content is already swapped for the editor when the row hears the click)
-  const editable = ["quantity", "price", "discountAmount"];
-  const path = (event.originalEvent?.composedPath?.() ?? []) as HTMLElement[];
-  if (!locked.value && path.some((el) => editable.includes(el.dataset?.columnId ?? ""))) return;
+function openLineItem(event: { data: OrderLineItem }) {
   openBlade({
     name: "OrderLineItemDetails",
     options: { orderId: item.value.id, lineItemId: event.data.id },

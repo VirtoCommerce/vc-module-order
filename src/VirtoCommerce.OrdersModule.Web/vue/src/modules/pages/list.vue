@@ -51,9 +51,8 @@
         :title="$t('ORDERS.PAGES.LIST.COLUMNS.CREATED_DATE')"
         min-width="120px"
         sortable
-      >
-        <template #body="{ data }"><DateTimeCell :value="data.createdDate" /></template>
-      </VcColumn>
+        type="datetime"
+      />
       <VcColumn
         id="isApproved"
         :title="$t('ORDERS.PAGES.LIST.COLUMNS.CONFIRMED')"
@@ -69,7 +68,7 @@
         sortable
       >
         <template #body="{ data: order }">
-          <div class="tw-inline-flex"><VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus></div>
+          <VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus>
         </template>
       </VcColumn>
       <VcColumn
@@ -106,7 +105,6 @@
 </template>
 
 <script setup lang="ts">
-import DateTimeCell from "../components/DateTimeCell.vue";
 /**
  * Extension point "orders-list-toolbar": other modules add toolbar commands to this list
  * (legacy: toolbarService.register(..., "virtoCommerce.orderModule.customerOrderListController"), e.g. AvaTax's
