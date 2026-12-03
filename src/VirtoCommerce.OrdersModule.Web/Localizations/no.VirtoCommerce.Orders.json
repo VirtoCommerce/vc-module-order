@@ -640,21 +640,9 @@
       "title": "Periode for statistikk i kontrollpanelet (måneder)",
       "description": "Angir hvor mange måneder som tas med i beregningen av statistikken i kontrollpanelet. Standard er 12 måneder"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Blokker lokal filtilgang i faktura-PDF",
-      "description": "Hindrer faktura-PDF-rendereren i å lese lokale filer på serveren"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Last inn bilder i faktura-PDF",
-      "description": "Lar faktura-PDF-rendereren laste inn bilder fra eksterne URL-er. Hold deaktivert for å forhindre Server-Side Request Forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Aktiver JavaScript i faktura-PDF",
-      "description": "Lar faktura-PDF-rendereren kjøre JavaScript som er innebygd i den rendrede HTML-en"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Proxy-adresse for faktura-PDF",
-      "description": "Ruter utgående forespørsler fra faktura-PDF-rendereren gjennom denne proxy-adressen. En utilgjengelig adresse blokkerer nettverkstilgang fullstendig"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Tillat eksterne ressurser i faktura-PDF",
+      "description": "Lar faktura-PDF-rendereren laste inn bilder (og andre eksterne ressurser) fra hvilken som helst adresse. Hold deaktivert for å forhindre Server-Side Request Forgery; tilgang til lokale filer og kjøring av JavaScript forblir blokkert uansett"
     }
   },
   "module": {

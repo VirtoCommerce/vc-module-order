@@ -640,21 +640,9 @@
       "title": "Intervallo statistiche dashboard (mesi)",
       "description": "Definisce il numero di mesi da includere nei calcoli delle statistiche della dashboard. Il valore predefinito è 12 mesi"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Blocca l'accesso ai file locali nel PDF della fattura",
-      "description": "Impedisce al motore di rendering del PDF della fattura di leggere file locali sul server"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Carica immagini nel PDF della fattura",
-      "description": "Consente al motore di rendering del PDF della fattura di caricare immagini da URL esterni. Mantenere disabilitato per prevenire il Server-Side Request Forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Abilita JavaScript nel PDF della fattura",
-      "description": "Consente al motore di rendering del PDF della fattura di eseguire JavaScript incorporato nell'HTML renderizzato"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Indirizzo proxy per il PDF della fattura",
-      "description": "Instrada le richieste in uscita del motore di rendering del PDF della fattura tramite questo indirizzo proxy. Un indirizzo non raggiungibile blocca completamente l'accesso alla rete"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Consenti risorse esterne nel PDF della fattura",
+      "description": "Consente al motore di rendering del PDF della fattura di caricare immagini (e qualsiasi altra risorsa esterna) da qualsiasi indirizzo. Mantenere disabilitato per prevenire il Server-Side Request Forgery; l'accesso ai file locali e l'esecuzione di JavaScript restano comunque bloccati"
     }
   },
   "module": {

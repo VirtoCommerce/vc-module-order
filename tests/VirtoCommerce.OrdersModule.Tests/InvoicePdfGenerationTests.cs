@@ -31,7 +31,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             "</body></html>";
 
         [Fact]
-        public async Task GeneratePdf_WithDefaultSettings_BlocksLocalFileAccessAndRemoteContent()
+        public async Task GeneratePdf_WithNoStoredSetting_FallsBackToSecureDescriptorDefault()
         {
             // Arrange
             HtmlToPdfDocument capturedDocument = null;
@@ -41,27 +41,24 @@ namespace VirtoCommerce.OrdersModule.Tests
                 .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
                 .Returns([]);
 
-            var controller = CreateController(converterMock.Object, CreateSettingsManager(
-                blockLocalFileAccess: true,
-                loadImages: false,
-                enableJavascript: false,
-                proxy: "127.0.0.1:1"));
+            var descriptor = ModuleConstants.Settings.General.InvoicePdfAllowExternalResources;
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: null, defaultValue: descriptor.DefaultValue));
 
             // Act
-            await controller.GeneratePdfMock(MaliciousHtmlContent);
+            await controller.Generate(MaliciousHtmlContent);
 
             // Assert
             capturedDocument.Should().NotBeNull();
             var objectSettings = capturedDocument.Objects[0];
             objectSettings.HtmlContent.Should().Be(MaliciousHtmlContent);
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
-            objectSettings.WebSettings.LoadImages.Should().BeFalse("remote image loading must stay disabled to prevent SSRF");
+            objectSettings.WebSettings.LoadImages.Should().BeFalse("the shipped default must disable remote resource loading to prevent SSRF");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
-            objectSettings.LoadSettings.Proxy.Should().NotBeNullOrEmpty("outbound requests must be routed through an unreachable proxy to block SSRF via non-image elements (e.g. iframe, CSS url())");
+            objectSettings.LoadSettings.Proxy.Should().Be("127.0.0.1:1", "outbound requests must be routed through an unreachable proxy to block SSRF via non-image elements (e.g. iframe, CSS url())");
         }
 
         [Fact]
-        public async Task GeneratePdf_WithNonDefaultSettings_PassesThemToConverter()
+        public async Task GeneratePdf_WithAllowExternalResourcesEnabled_OpensNetworkButKeepsJavascriptAndLocalFilesBlocked()
         {
             // Arrange
             HtmlToPdfDocument capturedDocument = null;
@@ -71,49 +68,31 @@ namespace VirtoCommerce.OrdersModule.Tests
                 .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
                 .Returns([]);
 
-            const bool blockLocalFileAccess = false;
-            const bool loadImages = true;
-            const bool enableJavascript = true;
-            const string proxy = "";
-
-            var controller = CreateController(converterMock.Object, CreateSettingsManager(
-                blockLocalFileAccess,
-                loadImages,
-                enableJavascript,
-                proxy));
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: true, defaultValue: false));
 
             // Act
-            await controller.GeneratePdfMock(MaliciousHtmlContent);
+            await controller.Generate(MaliciousHtmlContent);
 
             // Assert
             var objectSettings = capturedDocument.Objects[0];
-            objectSettings.LoadSettings.BlockLocalFileAccess.Should().Be(blockLocalFileAccess);
-            objectSettings.WebSettings.LoadImages.Should().Be(loadImages);
-            objectSettings.WebSettings.EnableJavascript.Should().Be(enableJavascript);
-            objectSettings.LoadSettings.Proxy.Should().Be(proxy);
+            objectSettings.WebSettings.LoadImages.Should().BeTrue("enabling the single switch must let images load");
+            objectSettings.LoadSettings.Proxy.Should().Be("none", "wkhtmltopdf's own keyword for a direct connection - a value the platform can actually store and read back, unlike an empty string");
+            objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access is never configurable and must stay blocked regardless of the network switch");
+            objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution is never configurable and must stay disabled regardless of the network switch");
         }
 
-        private static ISettingsManager CreateSettingsManager(bool blockLocalFileAccess, bool loadImages, bool enableJavascript, string proxy)
+        private static ISettingsManager CreateSettingsManager(bool? storedValue, object defaultValue)
         {
             var settingsManagerMock = new Mock<ISettingsManager>();
             settingsManagerMock
-                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfBlockLocalFileAccess.Name, null, null))
-                .ReturnsAsync(new ObjectSettingEntry { Value = blockLocalFileAccess });
-            settingsManagerMock
-                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfLoadImages.Name, null, null))
-                .ReturnsAsync(new ObjectSettingEntry { Value = loadImages });
-            settingsManagerMock
-                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfEnableJavascript.Name, null, null))
-                .ReturnsAsync(new ObjectSettingEntry { Value = enableJavascript });
-            settingsManagerMock
-                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfProxy.Name, null, null))
-                .ReturnsAsync(new ObjectSettingEntry { Value = proxy });
+                .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources.Name, null, null))
+                .ReturnsAsync(new ObjectSettingEntry { Value = storedValue, DefaultValue = defaultValue });
             return settingsManagerMock.Object;
         }
 
-        private static OrderModuleControllerMock CreateController(IConverter converter, ISettingsManager settingsManager)
+        private static TestableOrderModuleController CreateController(IConverter converter, ISettingsManager settingsManager)
         {
-            return new OrderModuleControllerMock(
+            return new TestableOrderModuleController(
                 Mock.Of<ICustomerOrderService>(),
                 Mock.Of<ICustomerOrderSearchService>(),
                 Mock.Of<ICustomerOrderDataProtectionService>(),
@@ -138,7 +117,7 @@ namespace VirtoCommerce.OrdersModule.Tests
                 Mock.Of<ICustomerOrderPaymentService>());
         }
 
-        private sealed class OrderModuleControllerMock(
+        private sealed class TestableOrderModuleController(
             ICustomerOrderService customerOrderService,
             ICustomerOrderSearchService searchService,
             ICustomerOrderDataProtectionService customerOrderDataProtectionService,
@@ -185,7 +164,7 @@ namespace VirtoCommerce.OrdersModule.Tests
                 paymentRequestConverter,
                 customerOrderPaymentService)
         {
-            public Task<byte[]> GeneratePdfMock(string htmlContent)
+            public Task<byte[]> Generate(string htmlContent)
             {
                 return GeneratePdf(htmlContent);
             }

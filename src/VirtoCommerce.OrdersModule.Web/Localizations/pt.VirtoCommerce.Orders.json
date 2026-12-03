@@ -640,21 +640,9 @@
       "title": "Período de estatísticas do painel (meses)",
       "description": "Define o número de meses a incluir nos cálculos de estatísticas do painel. O padrão é 12 meses"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Bloquear acesso a arquivos locais no PDF da fatura",
-      "description": "Impede que o renderizador do PDF da fatura leia arquivos locais no servidor"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Carregar imagens no PDF da fatura",
-      "description": "Permite que o renderizador do PDF da fatura carregue imagens de URLs externas. Mantenha desativado para evitar falsificação de solicitação do lado do servidor"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Ativar JavaScript no PDF da fatura",
-      "description": "Permite que o renderizador do PDF da fatura execute JavaScript incorporado no HTML renderizado"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Endereço de proxy do PDF da fatura",
-      "description": "Encaminha as solicitações de saída do renderizador do PDF da fatura por este endereço de proxy. Um endereço inacessível bloqueia totalmente o acesso à rede"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Permitir recursos externos no PDF da fatura",
+      "description": "Permite que o renderizador do PDF da fatura carregue imagens (e qualquer outro recurso externo) de qualquer endereço. Mantenha desativado para evitar falsificação de solicitação do lado do servidor (SSRF); o acesso a arquivos locais e a execução de JavaScript permanecem bloqueados de qualquer forma"
     }
   },
   "module": {

@@ -640,21 +640,9 @@
       "title": "Dashboard statistics range (months)",
       "description": "Defines the number of months to include in the dashboard statistics calculations. Default is 12 months"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Block local file access in invoice PDF",
-      "description": "Prevents the invoice PDF renderer from reading local files on the server"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Load images in invoice PDF",
-      "description": "Allows the invoice PDF renderer to load images from external URLs. Keep disabled to prevent server-side request forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Enable JavaScript in invoice PDF",
-      "description": "Allows the invoice PDF renderer to execute JavaScript embedded in the rendered HTML"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Invoice PDF proxy address",
-      "description": "Routes outbound requests from the invoice PDF renderer through this proxy address. An unreachable address blocks network access entirely"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Allow external resources in invoice PDF",
+      "description": "Allows the invoice PDF renderer to load images (and any other external resource) from any address. Keep disabled to prevent server-side request forgery; local file access and JavaScript execution stay blocked either way"
     }
   },
   "module": {

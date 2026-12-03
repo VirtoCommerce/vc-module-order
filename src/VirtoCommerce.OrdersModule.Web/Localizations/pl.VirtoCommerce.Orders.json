@@ -640,21 +640,9 @@
       "title": "Zakres statystyk pulpitu (miesiące)",
       "description": "Określa liczbę miesięcy do uwzględnienia w obliczeniach statystyk pulpitu. Domyślnie 12 miesięcy"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Blokuj dostęp do plików lokalnych w PDF faktury",
-      "description": "Uniemożliwia mechanizmowi renderowania PDF faktury odczyt plików lokalnych na serwerze"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Ładuj obrazy w PDF faktury",
-      "description": "Umożliwia mechanizmowi renderowania PDF faktury ładowanie obrazów z zewnętrznych adresów URL. Pozostaw wyłączone, aby zapobiec atakom typu Server-Side Request Forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Włącz JavaScript w PDF faktury",
-      "description": "Umożliwia mechanizmowi renderowania PDF faktury wykonywanie kodu JavaScript osadzonego w renderowanym HTML"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Adres proxy dla PDF faktury",
-      "description": "Przekierowuje żądania wychodzące mechanizmu renderowania PDF faktury przez ten adres proxy. Nieosiągalny adres całkowicie blokuje dostęp do sieci"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Zezwól na zasoby zewnętrzne w PDF faktury",
+      "description": "Umożliwia mechanizmowi renderowania PDF faktury ładowanie obrazów (i innych zasobów zewnętrznych) z dowolnego adresu. Pozostaw wyłączone, aby zapobiec atakom typu Server-Side Request Forgery; dostęp do plików lokalnych i wykonywanie kodu JavaScript pozostają zablokowane niezależnie od tego ustawienia"
     }
   },
   "module": {

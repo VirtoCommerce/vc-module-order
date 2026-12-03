@@ -640,21 +640,9 @@
       "title": "טווח הסטטיסטיקות בלוח הבקרה (חודשים)",
       "description": "מגדיר את מספר החודשים שייכללו בחישובי הסטטיסטיקות בלוח הבקרה. ברירת המחדל היא 12 חודשים"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "חסום גישה לקבצים מקומיים ב-PDF של חשבונית",
-      "description": "מונע מממיר ה-PDF של החשבונית לקרוא קבצים מקומיים בשרת"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "טען תמונות ב-PDF של חשבונית",
-      "description": "מאפשר לממיר ה-PDF של החשבונית לטעון תמונות מכתובות URL חיצוניות. השאר מושבת כדי למנוע Server-Side Request Forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "אפשר JavaScript ב-PDF של חשבונית",
-      "description": "מאפשר לממיר ה-PDF של החשבונית להריץ קוד JavaScript המוטמע ב-HTML המעובד"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "כתובת פרוקסי ל-PDF של חשבונית",
-      "description": "מנתב בקשות יוצאות מממיר ה-PDF של החשבונית דרך כתובת פרוקסי זו. כתובת בלתי נגישה חוסמת גישה לרשת לחלוטין"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "אפשר משאבים חיצוניים ב-PDF של חשבונית",
+      "description": "מאפשר לממיר ה-PDF של החשבונית לטעון תמונות (וכל משאב חיצוני אחר) מכל כתובת. השאר מושבת כדי למנוע Server-Side Request Forgery; גישה לקבצים מקומיים והרצת JavaScript נשארות חסומות בכל מקרה"
     }
   },
   "module": {

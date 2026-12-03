@@ -640,21 +640,9 @@
       "title": "Period för statistik på instrumentpanelen (månader)",
       "description": "Anger hur många månader som ingår i beräkningen av statistiken på instrumentpanelen. Standard är 12 månader"
     },
-    "Order.Invoice.Pdf.BlockLocalFileAccess": {
-      "title": "Blockera lokal filåtkomst i faktura-PDF",
-      "description": "Förhindrar att faktura-PDF-renderaren läser lokala filer på servern"
-    },
-    "Order.Invoice.Pdf.LoadImages": {
-      "title": "Ladda bilder i faktura-PDF",
-      "description": "Tillåter faktura-PDF-renderaren att ladda bilder från externa URL:er. Håll avaktiverad för att förhindra Server-Side Request Forgery"
-    },
-    "Order.Invoice.Pdf.EnableJavascript": {
-      "title": "Aktivera JavaScript i faktura-PDF",
-      "description": "Tillåter faktura-PDF-renderaren att köra JavaScript inbäddat i den renderade HTML-koden"
-    },
-    "Order.Invoice.Pdf.Proxy": {
-      "title": "Proxyadress för faktura-PDF",
-      "description": "Dirigerar utgående förfrågningar från faktura-PDF-renderaren via denna proxyadress. En onåbar adress blockerar nätverksåtkomsten helt"
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Tillåt externa resurser i faktura-PDF",
+      "description": "Tillåter faktura-PDF-renderaren att ladda bilder (och andra externa resurser) från vilken adress som helst. Håll avaktiverad för att förhindra Server-Side Request Forgery; åtkomst till lokala filer och körning av JavaScript förblir blockerade oavsett"
     }
   },
   "module": {

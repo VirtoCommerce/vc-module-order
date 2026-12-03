@@ -74,6 +74,14 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
+        // wkhtmltopdf's own keyword for "no proxy, connect directly" (loadsettings.cc: `if (!strcmp(proxy,"none"))`).
+        private const string NoProxy = "none";
+
+        // A loopback address nothing listens on: every outbound request the renderer makes (images, iframes,
+        // external stylesheets/fonts, or anything loaded via embedded JavaScript) fails at connect time instead of
+        // reaching its target.
+        private const string UnreachableProxy = "127.0.0.1:1";
+
         /// <summary>
         /// Search customer orders by given criteria
         /// </summary>
@@ -745,10 +753,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 
         protected virtual async Task<byte[]> GeneratePdf(string htmlContent)
         {
-            var loadImages = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfLoadImages);
-            var enableJavascript = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfEnableJavascript);
-            var blockLocalFileAccess = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfBlockLocalFileAccess);
-            var proxy = await settingsManager.GetValueAsync<string>(ModuleConstants.Settings.General.InvoicePdfProxy);
+            var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
 
             var doc = new HtmlToPdfDocument
             {
@@ -763,12 +768,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
-                            LoadImages = loadImages,
-                            EnableJavascript = enableJavascript,
+                            LoadImages = allowExternalResources,
+                            EnableJavascript = false,
                         },
                         LoadSettings = {
-                            BlockLocalFileAccess = blockLocalFileAccess,
-                            Proxy = proxy,
+                            BlockLocalFileAccess = true,
+                            Proxy = allowExternalResources ? NoProxy : UnreachableProxy,
                         },
                     }
                 }
