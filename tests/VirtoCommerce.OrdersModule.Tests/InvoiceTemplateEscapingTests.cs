@@ -11,7 +11,19 @@ namespace VirtoCommerce.OrdersModule.Tests
     public class InvoiceTemplateEscapingTests
     {
         private const string MaliciousLineItemName = "<img src=\"http://169.254.169.254/\">";
+        private const string MaliciousLineItemSku = "\"><script>alert('sku')</script>";
         private const string MaliciousOrderNumber = "\"><script>alert(1)</script>";
+        private const string MaliciousOrderStatus = "<script>alert('status')</script>";
+        private const string MaliciousOrderCurrency = "<script>alert('currency')</script>";
+
+        private static readonly string[] MaliciousValues =
+        [
+            MaliciousLineItemName,
+            MaliciousLineItemSku,
+            MaliciousOrderNumber,
+            MaliciousOrderStatus,
+            MaliciousOrderCurrency,
+        ];
 
         [Fact]
         public void InvoiceTemplate_OrderFieldsContainHtml_RendersThemEscaped()
@@ -22,7 +34,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             var lineItem = new ScriptObject
             {
                 ["name"] = MaliciousLineItemName,
-                ["sku"] = "SKU-1",
+                ["sku"] = MaliciousLineItemSku,
                 ["placed_price"] = 10m,
                 ["extended_price"] = 10m,
                 ["quantity"] = 1,
@@ -30,8 +42,8 @@ namespace VirtoCommerce.OrdersModule.Tests
             var customerOrder = new ScriptObject
             {
                 ["number"] = MaliciousOrderNumber,
-                ["status"] = "New",
-                ["currency"] = "USD",
+                ["status"] = MaliciousOrderStatus,
+                ["currency"] = MaliciousOrderCurrency,
                 ["created_date"] = "2026-01-01",
                 ["shipping_total"] = 0m,
                 ["fee_total"] = 0m,
@@ -49,10 +61,11 @@ namespace VirtoCommerce.OrdersModule.Tests
 
             // Assert
             template.HasErrors.Should().BeFalse();
-            renderedHtml.Should().NotContain(MaliciousLineItemName);
-            renderedHtml.Should().NotContain(MaliciousOrderNumber);
-            renderedHtml.Should().Contain(System.Net.WebUtility.HtmlEncode(MaliciousLineItemName));
-            renderedHtml.Should().Contain(System.Net.WebUtility.HtmlEncode(MaliciousOrderNumber));
+            foreach (var maliciousValue in MaliciousValues)
+            {
+                renderedHtml.Should().NotContain(maliciousValue);
+                renderedHtml.Should().Contain(System.Net.WebUtility.HtmlEncode(maliciousValue));
+            }
         }
 
         private static string GetInvoiceTemplatePath([CallerFilePath] string testFilePath = "")

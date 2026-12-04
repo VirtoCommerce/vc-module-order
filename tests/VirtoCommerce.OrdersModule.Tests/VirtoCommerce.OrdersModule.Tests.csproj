@@ -9,6 +9,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" />
     <PackageReference Include="FluentAssertions" Version="[7.2.2, 8.0.0)" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
@@ -29,4 +30,24 @@
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Data\VirtoCommerce.OrdersModule.Data.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Web\VirtoCommerce.OrdersModule.Web.csproj" />
   </ItemGroup>
+
+  <!--
+    The portable RID graph used since .NET 8 doesn't resolve DinkToPdfCopy's legacy win7-x64/linux-x64/osx-x64
+    runtime folders (NETSDK1206), so the native wkhtmltopdf library is never auto-copied to the output directory.
+    Copy it explicitly for the host OS so tests using a real IConverter don't fail with DllNotFoundException.
+  -->
+  <Target Name="CopyDinkToPdfNativeLibrary" AfterTargets="Build">
+    <PropertyGroup>
+      <_DinkToPdfRid Condition="$([MSBuild]::IsOSPlatform('Windows'))">win7-x64</_DinkToPdfRid>
+      <_DinkToPdfRid Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-x64</_DinkToPdfRid>
+      <_DinkToPdfRid Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx-x64</_DinkToPdfRid>
+      <_DinkToPdfNativeLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">libwkhtmltox.dll</_DinkToPdfNativeLibName>
+      <_DinkToPdfNativeLibName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libwkhtmltox.so</_DinkToPdfNativeLibName>
+      <_DinkToPdfNativeLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libwkhtmltox.dylib</_DinkToPdfNativeLibName>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\$(_DinkToPdfRid)\native\$(_DinkToPdfNativeLibName)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('%(_DinkToPdfNativeLib.Identity)')" />
+  </Target>
 </Project>
