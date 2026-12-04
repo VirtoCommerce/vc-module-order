@@ -30,13 +30,14 @@ using Xunit;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
-    public class InvoicePdfLogoRenderingTests
+    public partial class InvoicePdfLogoRenderingTests
     {
         // Exact pixel size of the shipped template's embedded logo. Anchored on dimensions rather than a
         // generic "/Image" substring (which also matches unrelated keys like "/ImageMask") so a missing
         // logo fails the test instead of passing by coincidence. wkhtmltopdf may place /Width and /Height
         // on the same line or separate lines depending on stream formatting, hence the regex.
-        private static readonly Regex EmbeddedLogoImageObjectPattern = new(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline);
+        [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
+        private static partial Regex EmbeddedLogoImageObjectPattern();
 
         [Theory]
         [InlineData(false)] // secure default: network blocked
@@ -52,7 +53,7 @@ namespace VirtoCommerce.OrdersModule.Tests
 
             // Assert
             var pdfText = Encoding.Latin1.GetString(pdfBytes);
-            EmbeddedLogoImageObjectPattern.IsMatch(pdfText).Should().BeTrue(
+            EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
                 "the embedded data: URI logo must render regardless of the AllowExternalResources setting, " +
                 "since it never touches the network");
         }
