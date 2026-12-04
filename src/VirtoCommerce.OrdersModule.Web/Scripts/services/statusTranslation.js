@@ -45,7 +45,15 @@ angular.module('virtoCommerce.orderModule')
     }])
     ;
 
+// angular-translate evaluates a missing translation key as an AngularJS expression,
+// so a stored status that could form one is shown as plain text and never used in a key
+var interpolationMarkers = /[{}]/;
+
 function translateOrderStatus(rawStatus, operationType, $translate) {
+    if (interpolationMarkers.test(rawStatus) || interpolationMarkers.test(operationType)) {
+        return rawStatus;
+    }
+
     var translateKey = 'orders.settings.' + operationType.toLowerCase() + '-status.' + rawStatus.toLowerCase();
     var result = $translate.instant(translateKey);
     return result === translateKey ? rawStatus : result;

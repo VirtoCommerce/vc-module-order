@@ -131,8 +131,19 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                     validationResult.Errors
                 });
             }
+
+            if (await BelongsToAnotherOrder(payment))
+            {
+                return BadRequest($"{nameof(payment.OrderId)} of an existing payment cannot be changed");
+            }
+
             await paymentService.SaveChangesAsync([payment]);
-            return Ok(payment);
+
+            // Return the payment as stored and read through the data protection service:
+            // the saved object holds the prices restored for users who may not read them
+            var savedPayment = await paymentService.GetByIdAsync(payment.Id);
+
+            return Ok(savedPayment);
         }
 
         [HttpPut]
@@ -207,7 +218,9 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 return NotFound();
             }
 
-            var customerOrder = await customerOrderService.GetByIdAsync(payment.OrderId);
+            var paymentId = payment.Id;
+            var orderId = payment.OrderId;
+            var customerOrder = await customerOrderService.GetByIdAsync(orderId);
             var authorizationResult = await authorizationService.AuthorizeAsync(User, customerOrder, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Update));
             if (!authorizationResult.Succeeded)
             {
@@ -218,6 +231,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
+            }
+
+            // The authorization above applies to this payment of this order only
+            if (payment.Id != paymentId || payment.OrderId != orderId)
+            {
+                return BadRequest($"{nameof(payment.Id)} and {nameof(payment.OrderId)} of a payment cannot be changed");
             }
 
             var validationResult = await ValidateAsync(payment);
@@ -232,6 +251,18 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             await paymentService.SaveChangesAsync([payment]);
 
             return NoContent();
+        }
+
+        private async Task<bool> BelongsToAnotherOrder(PaymentIn payment)
+        {
+            if (payment.IsTransient())
+            {
+                return false;
+            }
+
+            var storedPayment = await paymentService.GetByIdAsync(payment.Id);
+
+            return storedPayment != null && !storedPayment.OrderId.EqualsIgnoreCase(payment.OrderId);
         }
 
         private async Task<ValidationResult> ValidateAsync(PaymentIn paymentIn)

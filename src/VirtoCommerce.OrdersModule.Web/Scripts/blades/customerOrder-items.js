@@ -39,7 +39,9 @@ angular.module('virtoCommerce.orderModule')
                     id: "listLineItemDetail",
                     controller: 'virtoCommerce.orderModule.customerOrderItemDetailController',
                     template: 'Modules/$(VirtoCommerce.Orders)/Scripts/blades/customerOrder-item-detail.tpl.html',
-                    title: item.name,
+                    // stored data must not be used as a translation key: angular-translate evaluates a missing key as an expression
+                    title: 'orders.blades.customerOrder-item-detail.title',
+                    titleValues: { name: item.name },
                     currentEntityId: item.id,
                     order: blade.currentEntity,
                     recalculateFn: blade.recalculateFn,
