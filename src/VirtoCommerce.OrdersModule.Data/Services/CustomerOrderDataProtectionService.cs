@@ -23,6 +23,13 @@ public class CustomerOrderDataProtectionService(
 {
     public virtual async Task<CustomerOrderIndexedSearchResult> SearchCustomerOrdersAsync(CustomerOrderIndexedSearchCriteria criteria)
     {
+        if (criteria.WithPrices && !await CanSearchByPrices(await GetCurrentUser()))
+        {
+            // Filtering, faceting or sorting on a hidden price would reveal it
+            criteria = criteria.CloneTyped();
+            criteria.WithPrices = false;
+        }
+
         var searchResult = await indexedSearchService.SearchCustomerOrdersAsync(criteria);
         await ReduceDetailsForCurrentUser(searchResult.Results, cloned: true);
 
@@ -145,6 +152,17 @@ public class CustomerOrderDataProtectionService(
         }
 
         var result = user.HasGlobalPermission(ReadPrices);
+
+        return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Decides whether the current user may filter, facet and sort indexed orders by price fields.
+    /// The decision cannot depend on a particular order, so only the global permission is checked.
+    /// </summary>
+    protected virtual Task<bool> CanSearchByPrices(ClaimsPrincipal user)
+    {
+        var result = user is not null && user.HasGlobalPermission(ReadPrices);
 
         return Task.FromResult(result);
     }

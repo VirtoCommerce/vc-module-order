@@ -47,6 +47,7 @@
         }
       },
       "customerOrder-item-detail": {
+        "title": "{{name}}",
         "labels": {
           "product": "Product name",
           "sku": "SKU"
@@ -124,6 +125,7 @@
       },
       "refund-add": {
         "title": "Create a refund",
+        "subtitle": "{{number}}",
         "labels": {
           "amount": "Refund amount",
           "reasonCode": "Refund reason",
@@ -168,6 +170,7 @@
       },
       "capture-add": {
         "title": "Create a capture",
+        "subtitle": "{{number}}",
         "labels": {
           "amount": "Capture amount",
           "message": "Capture message",

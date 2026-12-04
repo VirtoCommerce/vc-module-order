@@ -74,6 +74,20 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
+        private const int MaxDashboardStatisticsRangeMonths = 60;
+        private const int MonthsInYear = 12;
+
+        // [Auditable] money properties of orders, payments, shipments, captures and refunds
+        private static readonly string[] _auditablePricePropertyNames =
+        [
+            nameof(CustomerOrder.Total),
+            nameof(CustomerOrder.DiscountAmount),
+            nameof(CustomerOrder.Fee),
+            nameof(CustomerOrder.TaxTotal),
+            nameof(CustomerOrder.TaxPercentRate),
+            nameof(Refund.Amount),
+        ];
+
         /// <summary>
         /// Search customer orders by given criteria
         /// </summary>
@@ -360,8 +374,9 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 return NotFound();
             }
 
-            var authorizationResult = await authorizationService.AuthorizeAsync(User, order, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Update));
-            if (!authorizationResult.Succeeded)
+            // Authorize both the stored order and the order as it will be saved:
+            // the body may move the order into another store or assign it to another employee
+            if (!await CanUpdate(order) || !await CanUpdate(customerOrder))
             {
                 return Forbid();
             }
@@ -524,13 +539,16 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 return Ok(new DashboardStatisticsResult());
             }
 
-            if (start == null)
-            {
-                var rangeMonths = await settingsManager.GetValueAsync<int>(ModuleConstants.Settings.General.DashboardStatisticsRangeMonths);
-                start = DateTime.UtcNow.AddMonths(-rangeMonths);
-            }
-
+            var rangeMonths = await settingsManager.GetValueAsync<int>(ModuleConstants.Settings.General.DashboardStatisticsRangeMonths);
+            start ??= DateTime.UtcNow.AddMonths(-rangeMonths);
             end ??= DateTime.UtcNow;
+
+            // The statistics run queries per quarter, so the period has to be bounded
+            var maxRangeMonths = Math.Max(rangeMonths, MaxDashboardStatisticsRangeMonths);
+            if (start > end || GetMonthsBetween(start.Value, end.Value) > maxRangeMonths)
+            {
+                return BadRequest($"The statistics period must start before it ends and must not exceed {maxRangeMonths} months");
+            }
 
             // Hack: to compensate for incorrect Local dates to UTC
             end = end.Value.AddDays(2);
@@ -668,7 +686,8 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                     ObjectIds = allHasChangesObjects.Select(x => x.Id).Distinct().ToArray(),
                     ObjectTypes = allHasChangesObjects.Select(x => x.GetType().Name).Distinct().ToArray()
                 };
-                result = (await changeLogSearchService.SearchAsync(criteria)).Results.ToArray();
+                var changes = (await changeLogSearchService.SearchAsync(criteria)).Results;
+                result = (await RemovePricesFromChanges(order, changes)).ToArray();
 
             }
             return Ok(result);
@@ -717,6 +736,8 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             };
 
             var result = await changeLogSearchService.SearchAsync(criteria);
+            result.Results = await RemovePricesFromChanges(order, result.Results);
+
             return Ok(result);
         }
 
@@ -745,7 +766,18 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 
         private byte[] GeneratePdf(string htmlContent)
         {
-            var doc = new HtmlToPdfDocument
+            var doc = CreatePdfDocument(htmlContent);
+            var result = converter.Convert(doc);
+
+            return result;
+        }
+
+        /// <summary>
+        /// The invoice HTML is rendered from order data, so the converter must not run scripts or read local files.
+        /// </summary>
+        protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
+        {
+            return new HtmlToPdfDocument
             {
                 GlobalSettings = {
                     PaperSize = EnumUtility.SafeParse(htmlToPdfOptions.Value.PaperSize, PaperKind.A4),
@@ -755,13 +787,11 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Objects = {
                     new ObjectSettings {
                         HtmlContent = htmlContent,
-                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize },
+                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize, EnableJavascript = false },
+                        LoadSettings = { BlockLocalFileAccess = true },
                     }
                 }
             };
-            var result = converter.Convert(doc);
-
-            return result;
         }
 
         /// <summary>
@@ -780,23 +810,35 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 return BadRequest();
             }
 
-            var order = await customerOrderService.GetByIdAsync(id);
+            // Read through the data protection service, so the patch never sees prices the caller may not read
+            var order = await customerOrderDataProtectionService.GetByIdAsync(id);
             if (order == null)
             {
                 return NotFound();
             }
 
-            var authorizationResult = await authorizationService.AuthorizeAsync(User, order, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Update));
-            if (!authorizationResult.Succeeded)
+            if (!await CanUpdate(order))
             {
                 return Forbid();
             }
 
+            var orderId = order.Id;
             patchDocument.ApplyTo(order, ModelState);
 
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
+            }
+
+            if (order.Id != orderId)
+            {
+                return BadRequest($"{nameof(order.Id)} of an order cannot be changed");
+            }
+
+            // The patch may move the order into another store or assign it to another employee
+            if (!await CanUpdate(order))
+            {
+                return Forbid();
             }
 
             var validationResult = await ValidateAsync(order);
@@ -821,6 +863,51 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return NoContent();
         }
 
+        /// <summary>
+        /// Hides old and new values of price properties in order change log records
+        /// when the current user may not read the order prices.
+        /// </summary>
+        protected virtual async Task<IList<OperationLog>> RemovePricesFromChanges(CustomerOrder order, IList<OperationLog> operationLogs)
+        {
+            if (operationLogs.IsNullOrEmpty() || await customerOrderDataProtectionService.CanReadPricesAsync(order))
+            {
+                return operationLogs;
+            }
+
+            return operationLogs.Select(RemovePriceValues).ToList();
+        }
+
+        private static OperationLog RemovePriceValues(OperationLog operationLog)
+        {
+            var detail = operationLog.Detail;
+            if (string.IsNullOrEmpty(detail))
+            {
+                return operationLog;
+            }
+
+            foreach (var propertyName in _auditablePricePropertyNames)
+            {
+                // Detail format: "The {type} {number} property '{name}' changed from '{old}' to '{new}'"
+                var changedText = $"property '{propertyName}' changed";
+                var index = detail.IndexOf($"{changedText} from ", StringComparison.Ordinal);
+                if (index >= 0)
+                {
+                    var result = (OperationLog)operationLog.Clone();
+                    result.Detail = detail[..(index + changedText.Length)];
+                    return result;
+                }
+            }
+
+            return operationLog;
+        }
+
+        private async Task<bool> CanUpdate(CustomerOrder order)
+        {
+            var authorizationResult = await authorizationService.AuthorizeAsync(User, order, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Update));
+
+            return authorizationResult.Succeeded;
+        }
+
         private async Task<ValidationResult> ValidateAsync(CustomerOrder customerOrder)
         {
             if (await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.CustomerOrderValidation))
@@ -829,6 +916,11 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             }
 
             return new ValidationResult();
+        }
+
+        private static int GetMonthsBetween(DateTime start, DateTime end)
+        {
+            return ((end.Year - start.Year) * MonthsInYear) + end.Month - start.Month;
         }
 
         private static string GetNoStoreErrorMessage(CustomerOrder order)
