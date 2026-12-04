@@ -21,6 +21,19 @@ public static class ChildEntityPriceExtensions
         }
     }
 
+    /// <summary>
+    /// Raw gateway request and response payloads usually repeat the amount, so they are withheld with it.
+    /// </summary>
+    public static void RemovePrices(this IEnumerable<PaymentGatewayTransaction> transactions)
+    {
+        foreach (var transaction in transactions ?? Array.Empty<PaymentGatewayTransaction>())
+        {
+            transaction.Amount = 0m;
+            transaction.RequestData = null;
+            transaction.ResponseData = null;
+        }
+    }
+
     public static void RestorePrices(this IEnumerable<ConfigurationItem> configurationItems, IEnumerable<ConfigurationItem> originalItems)
     {
         var originalById = GetById(originalItems, x => x.Id);
@@ -32,19 +45,6 @@ public static class ChildEntityPriceExtensions
                 configurationItem.Price = original.Price;
                 configurationItem.SalePrice = original.SalePrice;
             }
-        }
-    }
-
-    /// <summary>
-    /// Raw gateway request and response payloads usually repeat the amount, so they are withheld with it.
-    /// </summary>
-    public static void RemovePrices(this IEnumerable<PaymentGatewayTransaction> transactions)
-    {
-        foreach (var transaction in transactions ?? Array.Empty<PaymentGatewayTransaction>())
-        {
-            transaction.Amount = 0m;
-            transaction.RequestData = null;
-            transaction.ResponseData = null;
         }
     }
 

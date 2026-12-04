@@ -31,13 +31,15 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             _customerOrderService = customerOrderService;
         }
 
-        public override async Task SaveChangesAsync(IList<PaymentIn> models)
+        public override Task SaveChangesAsync(IList<PaymentIn> models)
         {
-            if (models == null)
-            {
-                throw new ArgumentNullException(nameof(models));
-            }
+            ArgumentNullException.ThrowIfNull(models);
 
+            return SaveChangesInternalAsync(models);
+        }
+
+        private async Task SaveChangesInternalAsync(IList<PaymentIn> models)
+        {
             await EnsurePaymentsStayInTheirOrders(models);
 
             await DoBulkActionsWithOrderAggregate(models, (order, payment) =>

@@ -242,27 +242,46 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
             {
                 var aggregationFilterFieldName = aggregation.FieldName ?? (aggregation.Filter as INamedFilter)?.FieldName;
 
-                var clonedFilter = filter?.Clone() as IFilter;
-                if (clonedFilter is not AndFilter andFilter)
-                {
-                    andFilter = new AndFilter { ChildFilters = clonedFilter == null ? new List<IFilter>() : new List<IFilter> { clonedFilter } };
-                }
+                var andFilter = CloneAsAndFilter(filter);
 
                 // For multi-select facet mechanism, we should select
                 // search request filters which do not have the same
-                // names such as aggregation filter.
-                // The scope filters added by the authorization handler are always kept,
-                // otherwise a facet on the scope field would count documents outside the caller's scope.
+                // names such as aggregation filter
                 andFilter.ChildFilters = andFilter.ChildFilters
-                    .Where(x => x is not INamedFilter namedFilter ||
-                                _scopeFieldNames.Contains(namedFilter.FieldName) ||
-                                !(aggregationFilterFieldName?.StartsWith(namedFilter.FieldName, true, CultureInfo.InvariantCulture) ?? false))
+                    .Where(x => KeepInAggregationFilter(x, aggregationFilterFieldName))
                     .ToList();
 
                 aggregation.Filter = aggregation.Filter == null ? andFilter : aggregation.Filter.And(andFilter);
             }
 
             return aggregations;
+        }
+
+        private static AndFilter CloneAsAndFilter(IFilter filter)
+        {
+            var clonedFilter = filter?.Clone() as IFilter;
+
+            return clonedFilter as AndFilter ?? new AndFilter
+            {
+                ChildFilters = clonedFilter == null ? new List<IFilter>() : new List<IFilter> { clonedFilter },
+            };
+        }
+
+        private static bool KeepInAggregationFilter(IFilter filter, string aggregationFilterFieldName)
+        {
+            if (filter is not INamedFilter namedFilter)
+            {
+                return true;
+            }
+
+            // The scope filters added by the authorization handler are always kept,
+            // otherwise a facet on the scope field would count documents outside the caller's scope
+            if (_scopeFieldNames.Contains(namedFilter.FieldName))
+            {
+                return true;
+            }
+
+            return !(aggregationFilterFieldName?.StartsWith(namedFilter.FieldName, true, CultureInfo.InvariantCulture) ?? false);
         }
     }
 }
