@@ -767,7 +767,9 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
-                            LoadImages = allowExternalResources,
+                            // Always loadable: embedded data: URIs never touch the network, and SSRF
+                            // protection comes from the proxy setting below, not from blocking images.
+                            LoadImages = true,
                             EnableJavascript = false,
                         },
                         LoadSettings = {

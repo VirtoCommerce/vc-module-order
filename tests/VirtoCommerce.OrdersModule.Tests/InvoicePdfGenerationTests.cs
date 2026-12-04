@@ -52,7 +52,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             var objectSettings = capturedDocument.Objects[0];
             objectSettings.HtmlContent.Should().Be(MaliciousHtmlContent);
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
-            objectSettings.WebSettings.LoadImages.Should().BeFalse("the shipped default must disable remote resource loading to prevent SSRF");
+            objectSettings.WebSettings.LoadImages.Should().BeTrue("images must stay loadable so the shipped template's embedded data: URI logo still renders; SSRF protection comes from the unreachable proxy below, not from blocking images outright");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
             objectSettings.LoadSettings.Proxy.Should().Be("127.0.0.1:1", "outbound requests must be routed through an unreachable proxy to block SSRF via non-image elements (e.g. iframe, CSS url())");
         }
@@ -75,7 +75,7 @@ namespace VirtoCommerce.OrdersModule.Tests
 
             // Assert
             var objectSettings = capturedDocument.Objects[0];
-            objectSettings.WebSettings.LoadImages.Should().BeTrue("enabling the single switch must let images load");
+            objectSettings.WebSettings.LoadImages.Should().BeTrue("images stay loadable regardless of this setting - it only gates the network proxy below");
             objectSettings.LoadSettings.Proxy.Should().Be("none", "wkhtmltopdf's own keyword for a direct connection - a value the platform can actually store and read back, unlike an empty string");
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access is never configurable and must stay blocked regardless of the network switch");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution is never configurable and must stay disabled regardless of the network switch");
