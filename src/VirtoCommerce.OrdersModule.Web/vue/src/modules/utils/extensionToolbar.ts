@@ -9,7 +9,6 @@ import { useI18n } from "vue-i18n";
  *   useExtensionPoint("orders-details-toolbar").add({
  *     id: "my-command",
  *     priority: 10,                               // order among the added commands
- *     component: markRaw({ render: () => null }), // required by the framework type, not rendered
  *     meta: {
  *       title: "MYMODULE.COMMAND",                // i18n key or text
  *       icon: "lucide-plus",

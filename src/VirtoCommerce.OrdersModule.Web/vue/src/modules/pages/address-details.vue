@@ -229,8 +229,7 @@ const bladeToolbar = ref<IBladeToolbar[]>([
         o.addresses ??= [];
         o.addresses.push(value);
       } else o.addresses.splice(options.value!.index!, 1, value);
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
   {
@@ -255,8 +254,7 @@ const bladeToolbar = ref<IBladeToolbar[]>([
       const o = owner.value!;
       if (options.value?.field) o[options.value.field] = null;
       else o.addresses.splice(options.value!.index!, 1);
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
 ]);

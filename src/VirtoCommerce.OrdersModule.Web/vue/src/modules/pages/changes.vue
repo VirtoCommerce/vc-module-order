@@ -58,12 +58,13 @@ import {
   useDataTableSort,
   useFunctions,
   type IBladeToolbar,
+  type SearchBarField,
 } from "@vc-shell/framework";
 import { VcBlade, VcColumn, VcDataTable } from "@vc-shell/framework/ui";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { OrderModuleClient, type OperationLog } from "../../api_client/virtocommerce.orders";
-import { asTableFilters, filterDay, filterList } from "../composables/useOrderFilters";
+import { filterDay, filterList } from "../composables/useOrderFilters";
 
 defineBlade({
   url: "/order-changes",
@@ -112,20 +113,18 @@ const { loading, action: load } = useAsync(async () => {
 });
 
 // the search bar: change type (the API takes several) and a date range, both days included
-const globalFilters = computed(() =>
-  asTableFilters([
-    {
-      id: "operationTypes",
-      label: t("ORDERS.PAGES.CHANGES.COLUMNS.TYPE"),
-      filter: { options: ["Added", "Modified", "Deleted"].map((x) => ({ value: x, label: x })), multiple: true },
-    },
-    {
-      id: "date",
-      label: t("ORDERS.PAGES.CHANGES.COLUMNS.DATE"),
-      filter: { range: ["startDate", "endDate"] as [string, string] },
-    },
-  ]),
-);
+const globalFilters = computed<SearchBarField[]>(() => [
+  {
+    id: "operationTypes",
+    label: t("ORDERS.PAGES.CHANGES.COLUMNS.TYPE"),
+    filter: { options: ["Added", "Modified", "Deleted"].map((x) => ({ value: x, label: x })), multiple: true },
+  },
+  {
+    id: "date",
+    label: t("ORDERS.PAGES.CHANGES.COLUMNS.DATE"),
+    filter: { range: ["startDate", "endDate"] as [string, string] },
+  },
+]);
 
 function onFilter(event: { filters: Record<string, unknown> }) {
   const f = event.filters;
