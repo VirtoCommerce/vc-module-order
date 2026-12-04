@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Período de estadísticas del panel (meses)",
       "description": "Define el número de meses a incluir en los cálculos de estadísticas del panel. El valor predeterminado es 12 meses"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Permitir recursos externos en el PDF de factura",
+      "description": "Permite que el renderizador del PDF de factura cargue imágenes (y cualquier otro recurso externo) desde cualquier dirección. Manténgalo deshabilitado para evitar la falsificación de solicitudes del lado del servidor (SSRF); el acceso a archivos locales y la ejecución de JavaScript permanecen bloqueados en cualquier caso"
     }
   },
   "module": {

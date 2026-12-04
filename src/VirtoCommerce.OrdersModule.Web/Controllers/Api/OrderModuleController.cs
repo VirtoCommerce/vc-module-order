@@ -35,7 +35,6 @@ using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Data;
 using VirtoCommerce.PaymentModule.Model.Requests;
 using VirtoCommerce.Platform.Core.Caching;
-using VirtoCommerce.Platform.Core.Domain;
 using VirtoCommerce.Platform.Core.ChangeLog;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Json;
@@ -74,6 +73,14 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
+        // wkhtmltopdf's own keyword for "no proxy, connect directly" (loadsettings.cc: `if (!strcmp(proxy,"none"))`).
+        private const string NoProxy = "none";
+
+        // A loopback address nothing listens on: every outbound request the renderer makes (images, iframes,
+        // external stylesheets/fonts, or anything loaded via embedded JavaScript) fails at connect time instead of
+        // reaching its target.
+        private const string UnreachableProxy = "127.0.0.1:1";
+
         /// <summary>
         /// Search customer orders by given criteria
         /// </summary>
@@ -640,7 +647,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new InvalidOperationException("Document could not be rendered because InvoiceEmailNotification template is empty.");
             }
 
-            var result = GeneratePdf(message.Body);
+            var result = await GeneratePdf(message.Body);
 
             return new FileContentResult(result, "application/pdf");
         }
@@ -743,8 +750,10 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        private byte[] GeneratePdf(string htmlContent)
+        protected async Task<byte[]> GeneratePdf(string htmlContent)
         {
+            var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
+
             var doc = new HtmlToPdfDocument
             {
                 GlobalSettings = {
@@ -755,7 +764,18 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Objects = {
                     new ObjectSettings {
                         HtmlContent = htmlContent,
-                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize },
+                        WebSettings = {
+                            DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
+                            MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
+                            // Always loadable: embedded data: URIs never touch the network, and SSRF
+                            // protection comes from the proxy setting below, not from blocking images.
+                            LoadImages = true,
+                            EnableJavascript = false,
+                        },
+                        LoadSettings = {
+                            BlockLocalFileAccess = true,
+                            Proxy = allowExternalResources ? NoProxy : UnreachableProxy,
+                        },
                     }
                 }
             };

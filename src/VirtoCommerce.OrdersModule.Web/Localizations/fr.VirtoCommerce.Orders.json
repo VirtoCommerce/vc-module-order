@@ -640,6 +640,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Période des statistiques du tableau de bord (mois)",
       "description": "Définit le nombre de mois à inclure dans les calculs des statistiques du tableau de bord. La valeur par défaut est de 12 mois"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Autoriser les ressources externes dans le PDF de facture",
+      "description": "Permet au moteur de rendu du PDF de facture de charger des images (et toute autre ressource externe) depuis n'importe quelle adresse. Laisser désactivé pour empêcher les attaques SSRF (Server-Side Request Forgery) ; l'accès aux fichiers locaux et l'exécution de JavaScript restent bloqués dans tous les cas"
     }
   },
   "module": {

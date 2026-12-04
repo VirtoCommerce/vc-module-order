@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Periode for statistikk i kontrollpanelet (måneder)",
       "description": "Angir hvor mange måneder som tas med i beregningen av statistikken i kontrollpanelet. Standard er 12 måneder"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Tillat eksterne ressurser i faktura-PDF",
+      "description": "Lar faktura-PDF-rendereren laste inn bilder (og andre eksterne ressurser) fra hvilken som helst adresse. Hold deaktivert for å forhindre Server-Side Request Forgery; tilgang til lokale filer og kjøring av JavaScript forblir blokkert uansett"
     }
   },
   "module": {

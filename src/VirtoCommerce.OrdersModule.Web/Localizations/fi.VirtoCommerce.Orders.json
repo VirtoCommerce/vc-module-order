@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Koontinäytön tilastojen aikaväli (kuukautta)",
       "description": "Määrittää, montako kuukautta koontinäytön tilastoihin sisällytetään. Oletus on 12 kuukautta"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Salli ulkoiset resurssit laskun PDF:ssä",
+      "description": "Sallii laskun PDF-muodostimen ladata kuvia (ja muita ulkoisia resursseja) mistä tahansa osoitteesta. Pidä pois käytöstä estääksesi palvelinpuolen pyyntöjen väärentämisen (SSRF); paikallisten tiedostojen käyttö ja JavaScriptin suoritus pysyvät joka tapauksessa estettyinä"
     }
   },
   "module": {

@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "ダッシュボード統計の範囲（月）",
       "description": "ダッシュボード統計計算に含める月数を定義します。デフォルトは12ヶ月です"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "請求書PDFで外部リソースを許可する",
+      "description": "請求書PDFレンダラーが任意のアドレスから画像(および他の外部リソース)を読み込むことを許可します。サーバーサイドリクエストフォージェリ(SSRF)を防ぐため無効のままにしてください。ローカルファイルへのアクセスとJavaScriptの実行はいずれにせよブロックされたままです"
     }
   },
   "module": {
