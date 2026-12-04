@@ -76,6 +76,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
     {
         private const int MaxDashboardStatisticsRangeMonths = 60;
         private const int MonthsInYear = 12;
+        private const int MaxOrderChangesToSearchWithoutPrices = 10_000;
 
         // [Auditable] money properties of orders, payments, shipments, captures and refunds
         private static readonly string[] _auditablePricePropertyNames =
@@ -735,8 +736,9 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Sort = historySearchCriteria.Sort
             };
 
-            var result = await changeLogSearchService.SearchAsync(criteria);
-            result.Results = await RemovePricesFromChanges(order, result.Results);
+            var result = await customerOrderDataProtectionService.CanReadPricesAsync(order)
+                ? await changeLogSearchService.SearchAsync(criteria)
+                : await SearchChangesWithoutPrices(order, criteria);
 
             return Ok(result);
         }
@@ -877,6 +879,38 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return operationLogs.Select(RemovePriceValues).ToList();
         }
 
+        /// <summary>
+        /// The change log search matches the keyword against the stored text, which holds the price values.
+        /// For a caller who may not read prices the keyword is matched against the text with the values removed.
+        /// </summary>
+        private async Task<ChangeLogSearchResult> SearchChangesWithoutPrices(CustomerOrder order, ChangeLogSearchCriteria criteria)
+        {
+            if (string.IsNullOrEmpty(criteria.Keyword))
+            {
+                var result = await changeLogSearchService.SearchAsync(criteria);
+                result.Results = await RemovePricesFromChanges(order, result.Results);
+                return result;
+            }
+
+            var keyword = criteria.Keyword;
+            var allChangesCriteria = criteria.CloneTyped();
+            allChangesCriteria.Keyword = null;
+            allChangesCriteria.Skip = 0;
+            allChangesCriteria.Take = MaxOrderChangesToSearchWithoutPrices;
+
+            var allChanges = (await changeLogSearchService.SearchAsync(allChangesCriteria)).Results;
+            var matches = (await RemovePricesFromChanges(order, allChanges))
+                .Where(x => x.ModifiedBy?.Contains(keyword, StringComparison.OrdinalIgnoreCase) == true ||
+                            x.Detail?.Contains(keyword, StringComparison.OrdinalIgnoreCase) == true)
+                .ToList();
+
+            return new ChangeLogSearchResult
+            {
+                TotalCount = matches.Count,
+                Results = matches.Skip(criteria.Skip).Take(criteria.Take).ToList(),
+            };
+        }
+
         private static OperationLog RemovePriceValues(OperationLog operationLog)
         {
             var detail = operationLog.Detail;
@@ -892,7 +926,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 var index = detail.IndexOf($"{changedText} from ", StringComparison.Ordinal);
                 if (index >= 0)
                 {
-                    var result = (OperationLog)operationLog.Clone();
+                    var result = operationLog.CloneTyped();
                     result.Detail = detail[..(index + changedText.Length)];
                     return result;
                 }

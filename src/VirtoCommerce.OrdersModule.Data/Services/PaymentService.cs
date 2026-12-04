@@ -56,7 +56,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
         protected virtual async Task EnsurePaymentsStayInTheirOrders(IList<PaymentIn> payments)
         {
             var paymentIds = payments
-                .Where(x => !x.IsTransient())
+                .Where(x => !x.IsTransient() && !string.IsNullOrEmpty(x.OrderId))
                 .Select(x => x.Id)
                 .Distinct()
                 .ToList();

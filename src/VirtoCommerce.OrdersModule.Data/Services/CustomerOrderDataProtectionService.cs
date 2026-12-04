@@ -93,7 +93,8 @@ public class CustomerOrderDataProtectionService(
     /// <summary>
     /// The single evaluation point for the price rule. The payment and shipment data protection services
     /// call this for an operation's parent order, so overriding <see cref="CanReadPrices"/> in a derived
-    /// class covers orders, payments and shipments at once.
+    /// class covers orders, payments and shipments at once. Price filters in indexed search are decided
+    /// by <see cref="CanSearchByPrices"/>, because no order is known at that point.
     /// </summary>
     public virtual async Task<bool> CanReadPricesAsync(CustomerOrder order)
     {
@@ -158,7 +159,8 @@ public class CustomerOrderDataProtectionService(
 
     /// <summary>
     /// Decides whether the current user may filter, facet and sort indexed orders by price fields.
-    /// The decision cannot depend on a particular order, so only the global permission is checked.
+    /// The decision is made before any order is known, so it does not go through <see cref="CanReadPrices"/>:
+    /// a custom price rule has to override this method too.
     /// </summary>
     protected virtual Task<bool> CanSearchByPrices(ClaimsPrincipal user)
     {
