@@ -47,9 +47,7 @@
               </td>
               <td class="dash-table__muted">{{ formatDate(order.createdDate) }}</td>
               <td>
-                <div class="dash-inline">
-                  <VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus>
-                </div>
+                <VcStatus :variant="statusVariant(order.status)">{{ order.status }}</VcStatus>
               </td>
             </tr>
           </tbody>

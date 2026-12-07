@@ -77,8 +77,7 @@ export function useOperationEditor(fixedKind?: OperationKind) {
     const priceChanged = !before || before.price !== entity.value.price || before.priceWithTax !== entity.value.priceWithTax;
     if (index >= 0) target.splice(index, 1, clone(entity.value));
     else target.push(clone(entity.value));
-    form.setBaseline();
-    await closeSelf();
+    await closeSelf({ force: true });
     if (priceChanged && (kind === "payments" || kind === "shipments")) await order.recalculate();
   }
 
@@ -115,8 +114,7 @@ export function useOperationEditor(fixedKind?: OperationKind) {
         const target = list();
         const index = target.findIndex((x) => x.id === entity.value.id);
         if (index >= 0) target.splice(index, 1);
-        form.setBaseline();
-        await closeSelf();
+        await closeSelf({ force: true });
       },
     },
     {

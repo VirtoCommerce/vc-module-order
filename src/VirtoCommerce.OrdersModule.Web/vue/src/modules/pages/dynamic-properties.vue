@@ -58,7 +58,6 @@ import {
   type DynamicProperty,
   type DynamicPropertyObjectValue,
   type IBaseProperty,
-  type IBasePropertyValue,
   type IBladeToolbar,
 } from "@vc-shell/framework";
 import {
@@ -162,22 +161,10 @@ const { getPropertyValue, setPropertyValue, loadDictionaries } = useDynamicPrope
   },
 });
 
-// VcMultivalue (free, non-dictionary arrays) labels its chips by `title`; the values carry `value`
-const isFreeMultivalue = (p: EditedProperty) => !!p.multivalue && !p.dictionary;
-function valueOf(property: EditedProperty) {
-  const value = getPropertyValue(property, currentLanguage.value);
-  return isFreeMultivalue(property) && Array.isArray(value)
-    ? value.map((v) => ({ ...(v as object), title: (v as IBasePropertyValue).value }))
-    : value;
-}
+const valueOf = (property: EditedProperty) => getPropertyValue(property, currentLanguage.value);
 
 function onChange(property: EditedProperty, ev: unknown) {
   const change = (ev && typeof ev === "object" && "value" in ev ? { ...ev } : { value: ev }) as { value: unknown };
-  if (isFreeMultivalue(property) && Array.isArray(change.value))
-    change.value = change.value.map(({ title, ...v }: { title?: unknown; value?: unknown }) => ({
-      ...v,
-      value: v.value ?? title,
-    }));
   setPropertyValue({ property, ...change } as Parameters<typeof setPropertyValue>[0]);
   // a new array so the blade form's deep watcher sees nested value changes
   properties.value = [...properties.value];
@@ -228,8 +215,7 @@ const bladeToolbar = ref<IBladeToolbar[]>([
           values: toValues({ ...p, definition: d }),
         })),
       ];
-      form.setBaseline();
-      await closeSelf();
+      await closeSelf({ force: true });
     },
   },
   {
