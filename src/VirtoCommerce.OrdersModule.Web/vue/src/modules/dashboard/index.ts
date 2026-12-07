@@ -13,7 +13,7 @@ const VIEW_STATISTICS = "order:dashboardstatistics:view";
 
 registerDashboardWidget({
   id: "orders-total-sales",
-  name: "Total sales",
+  name: "ORDERS.DASHBOARD.TOTAL_SALES",
   component: markRaw(TotalSalesWidget),
   size: { width: 4, height: 5 },
   position: { x: 0, y: 5 },
@@ -22,7 +22,7 @@ registerDashboardWidget({
 
 registerDashboardWidget({
   id: "orders-sales-trends",
-  name: "Sales trends",
+  name: "ORDERS.DASHBOARD.SALES_TRENDS",
   component: markRaw(SalesTrendsWidget),
   size: { width: 8, height: 5 },
   position: { x: 4, y: 5 },
@@ -31,7 +31,7 @@ registerDashboardWidget({
 
 registerDashboardWidget({
   id: "orders-recent",
-  name: "Recent orders",
+  name: "ORDERS.DASHBOARD.RECENT_ORDERS",
   component: markRaw(RecentOrdersWidget),
   size: { width: 8, height: 6 },
   position: { x: 0, y: 10 },
@@ -40,7 +40,7 @@ registerDashboardWidget({
 
 registerDashboardWidget({
   id: "orders-to-process",
-  name: "Orders to process",
+  name: "ORDERS.DASHBOARD.TO_PROCESS",
   component: markRaw(OrdersToProcessWidget),
   size: { width: 4, height: 6 },
   position: { x: 8, y: 16 },
@@ -49,7 +49,7 @@ registerDashboardWidget({
 
 registerDashboardWidget({
   id: "orders-outstanding-payments",
-  name: "Outstanding payments",
+  name: "ORDERS.DASHBOARD.OUTSTANDING_PAYMENTS",
   component: markRaw(OutstandingPaymentsWidget),
   size: { width: 5, height: 5 },
   position: { x: 0, y: 22 },
@@ -58,7 +58,7 @@ registerDashboardWidget({
 
 registerDashboardWidget({
   id: "orders-fulfillment",
-  name: "Fulfillment",
+  name: "ORDERS.DASHBOARD.FULFILLMENT",
   component: markRaw(FulfillmentWidget),
   size: { width: 3, height: 5 },
   position: { x: 9, y: 22 },
