@@ -191,6 +191,7 @@ namespace VirtoCommerce.OrdersModule.Core.Model
                 Discounts.RemovePrices();
                 FeeDetails.RemovePrices();
                 TaxDetails.RemovePrices();
+                ConfigurationItems.RemovePrices();
             }
         }
 
@@ -215,6 +216,7 @@ namespace VirtoCommerce.OrdersModule.Core.Model
 
             Discounts = item.Discounts;
             FeeDetails = item.FeeDetails;
+            ConfigurationItems.RestorePrices(item.ConfigurationItems);
             TaxDetails = item.TaxDetails;
         }
 

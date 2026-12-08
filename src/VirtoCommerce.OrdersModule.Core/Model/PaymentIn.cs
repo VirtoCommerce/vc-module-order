@@ -130,6 +130,7 @@ namespace VirtoCommerce.OrdersModule.Core.Model
                 Discounts.RemovePrices();
                 FeeDetails.RemovePrices();
                 TaxDetails.RemovePrices();
+                Transactions.RemovePrices();
             }
 
             foreach (var capture in Captures ?? Array.Empty<Capture>())
@@ -164,6 +165,7 @@ namespace VirtoCommerce.OrdersModule.Core.Model
             Discounts = payment.Discounts;
             FeeDetails = payment.FeeDetails;
             TaxDetails = payment.TaxDetails;
+            Transactions.RestorePrices(payment.Transactions);
 
             foreach (var capture in payment.Captures ?? Array.Empty<Capture>())
             {

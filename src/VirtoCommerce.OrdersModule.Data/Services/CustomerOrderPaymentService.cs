@@ -95,15 +95,27 @@ public class CustomerOrderPaymentService(
             throw new InvalidOperationException("The 'orderid' parameter must be passed");
         }
 
-        // Some payment method require customer number to be passed and returned. First search customer order by number
+        // The id is unique, so look the order up by id first
+        var order = await customerOrderService.GetByIdAsync(paymentParameters.OrderId, nameof(CustomerOrderResponseGroup.Full));
+        if (order != null)
+        {
+            return order;
+        }
+
+        // Some payment methods require the order number to be passed and returned. Numbers are not unique
+        // across stores, so the callback must not be applied when the number matches more than one order.
         var searchCriteria = AbstractTypeFactory<CustomerOrderSearchCriteria>.TryCreateInstance();
         searchCriteria.Number = paymentParameters.OrderId;
         searchCriteria.ResponseGroup = nameof(CustomerOrderResponseGroup.Full);
+        searchCriteria.Take = 1;
 
-        // If order is not found by order number, search by order id
         var orders = await customerOrderSearchService.SearchAsync(searchCriteria);
+        if (orders.TotalCount > 1)
+        {
+            throw new InvalidOperationException($"More than one order has the number {paymentParameters.OrderId}");
+        }
 
-        return orders.Results.FirstOrDefault() ?? await customerOrderService.GetByIdAsync(paymentParameters.OrderId, nameof(CustomerOrderResponseGroup.Full));
+        return orders.Results.FirstOrDefault();
     }
 
     protected virtual IList<PaymentIn> GetInPayments(CustomerOrder customerOrder, PaymentParameters paymentParameters)

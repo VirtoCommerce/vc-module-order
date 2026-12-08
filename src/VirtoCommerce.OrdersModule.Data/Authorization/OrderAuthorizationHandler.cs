@@ -73,10 +73,23 @@ public class OrderAuthorizationHandler(IOptions<MvcNewtonsoftJsonOptions> jsonOp
         return orderContext;
     }
 
+    /// <remarks>
+    /// Each assigned scope restricts access, so when both are assigned the order has to satisfy both,
+    /// as the search does (store filter and employee filter are combined with AND).
+    /// </remarks>
     protected virtual bool HandleRequirement(CustomerOrder order, OrderAuthorizationContext context)
     {
-        return context.AllowedStoreIds.ContainsIgnoreCase(order.StoreId) ||
-               (context.HasResponsibleScope && order.EmployeeId.EqualsIgnoreCase(context.EmployeeId));
+        var hasStoreScope = !context.AllowedStoreIds.IsNullOrEmpty();
+
+        if (!hasStoreScope && !context.HasResponsibleScope)
+        {
+            return false;
+        }
+
+        var storeMatches = !hasStoreScope || context.AllowedStoreIds.ContainsIgnoreCase(order.StoreId);
+        var responsibleMatches = !context.HasResponsibleScope || order.EmployeeId.EqualsIgnoreCase(context.EmployeeId);
+
+        return storeMatches && responsibleMatches;
     }
 
     protected virtual bool HandleRequirement(OrderOperationSearchCriteriaBase criteria, OrderAuthorizationContext context)

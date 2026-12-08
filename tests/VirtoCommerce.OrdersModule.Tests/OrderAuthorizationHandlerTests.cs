@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model.Search;
 using VirtoCommerce.OrdersModule.Data.Authorization;
 using Xunit;
@@ -23,6 +24,11 @@ namespace VirtoCommerce.OrdersModule.Tests
             public bool Handle(OrderOperationSearchCriteriaBase criteria, OrderAuthorizationContext context)
             {
                 return HandleRequirement(criteria, context);
+            }
+
+            public bool Handle(CustomerOrder order, OrderAuthorizationContext context)
+            {
+                return HandleRequirement(order, context);
             }
         }
 
@@ -131,6 +137,61 @@ namespace VirtoCommerce.OrdersModule.Tests
             Assert.True(succeed);
             Assert.NotEmpty(criteria.StoreIds);
             Assert.DoesNotContain("B2B-store", criteria.StoreIds);
+        }
+
+        private static OrderAuthorizationContext ElectronicsAndResponsibleScope()
+        {
+            return new OrderAuthorizationContext { AllowedStoreIds = ["Electronics"], HasResponsibleScope = true, EmployeeId = "employee1" };
+        }
+
+        /// <summary>
+        /// With both scopes assigned, search requires the store AND the responsible employee,
+        /// so opening an order by id must require both as well.
+        /// </summary>
+        [Theory]
+        [InlineData("Electronics", "employee1", true)]
+        [InlineData("Electronics", "employee2", false)]
+        [InlineData("B2B-store", "employee1", false)]
+        [InlineData("B2B-store", "employee2", false)]
+        public void Order_StoreAndResponsibleScopes_RequiresBoth(string storeId, string employeeId, bool expected)
+        {
+            var order = new CustomerOrder { StoreId = storeId, EmployeeId = employeeId };
+
+            var succeed = GetHandler().Handle(order, ElectronicsAndResponsibleScope());
+
+            Assert.Equal(expected, succeed);
+        }
+
+        [Theory]
+        [InlineData("Electronics", true)]
+        [InlineData("B2B-store", false)]
+        public void Order_StoreScopeOnly_ChecksStore(string storeId, bool expected)
+        {
+            var order = new CustomerOrder { StoreId = storeId, EmployeeId = "anyone" };
+
+            var succeed = GetHandler().Handle(order, ElectronicsScope());
+
+            Assert.Equal(expected, succeed);
+        }
+
+        [Theory]
+        [InlineData("employee1", true)]
+        [InlineData("employee2", false)]
+        public void Order_ResponsibleScopeOnly_ChecksEmployee(string employeeId, bool expected)
+        {
+            var order = new CustomerOrder { StoreId = "any-store", EmployeeId = employeeId };
+
+            var succeed = GetHandler().Handle(order, new OrderAuthorizationContext { HasResponsibleScope = true, EmployeeId = "employee1" });
+
+            Assert.Equal(expected, succeed);
+        }
+
+        [Fact]
+        public void Order_NoOrderScope_IsNotGranted()
+        {
+            var succeed = GetHandler().Handle(new CustomerOrder { StoreId = "Electronics" }, new OrderAuthorizationContext { AllowedStoreIds = [] });
+
+            Assert.False(succeed);
         }
     }
 }

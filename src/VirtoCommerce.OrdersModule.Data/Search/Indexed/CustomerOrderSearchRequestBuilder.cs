@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -15,6 +16,18 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
     {
         public string DocumentType { get; } = ModuleConstants.OrderIndexDocumentType;
 
+        /// <summary>
+        /// Indexed fields that the authorization handler uses to restrict a scoped user's search.
+        /// The multi-select facet logic must never drop them from an aggregation filter.
+        /// </summary>
+        private static readonly HashSet<string> _scopeFieldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "storeid", "employeeid" };
+
+        /// <summary>
+        /// Indexed money fields. They are left out of filters, aggregations and sorting
+        /// when the caller may not see prices (<see cref="CustomerOrderIndexedSearchCriteria.WithPrices"/> is false).
+        /// </summary>
+        private static readonly HashSet<string> _priceFieldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "total", "subtotal", "taxtotal", "discounttotal" };
+
         private readonly ISearchPhraseParser _searchPhraseParser;
 
         public CustomerOrderSearchRequestBuilder(ISearchPhraseParser searchPhraseParser)
@@ -26,8 +39,18 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
         {
             // GetFilters() modifies Keyword
             criteria = criteria.CloneTyped();
-            var filter = GetFilters(criteria).And();
+            var filters = GetFilters(criteria);
             var aggregations = GetAggregations(criteria);
+            var sorting = GetSorting(criteria);
+
+            if (criteria is CustomerOrderIndexedSearchCriteria { WithPrices: false })
+            {
+                filters = filters.Where(x => !ReferencesPriceField(x)).ToList();
+                aggregations = aggregations.Where(x => !IsPriceField(x.FieldName)).ToList();
+                sorting = sorting.Where(x => !IsPriceField(x.FieldName)).ToList();
+            }
+
+            var filter = filters.And();
             aggregations = ApplyMultiSelectFacetSearch(aggregations, filter);
 
             var request = new SearchRequest
@@ -36,7 +59,7 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
                 SearchFields = new[] { IndexDocumentExtensions.ContentFieldName },
                 Filter = filter,
                 Aggregations = aggregations,
-                Sorting = GetSorting(criteria),
+                Sorting = sorting,
                 Skip = criteria.Skip,
                 Take = criteria.Take,
             };
@@ -196,39 +219,69 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
             return result;
         }
 
+        protected virtual bool IsPriceField(string fieldName)
+        {
+            return !string.IsNullOrEmpty(fieldName) && _priceFieldNames.Contains(fieldName);
+        }
+
+        protected virtual bool ReferencesPriceField(IFilter filter)
+        {
+            return filter switch
+            {
+                AndFilter andFilter => andFilter.ChildFilters?.Any(ReferencesPriceField) == true,
+                OrFilter orFilter => orFilter.ChildFilters?.Any(ReferencesPriceField) == true,
+                NotFilter notFilter => notFilter.ChildFilter != null && ReferencesPriceField(notFilter.ChildFilter),
+                INamedFilter => IsPriceField(filter.GetFieldName()),
+                _ => false,
+            };
+        }
+
         public static List<AggregationRequest> ApplyMultiSelectFacetSearch(List<AggregationRequest> aggregations, IFilter filter)
         {
             foreach (var aggregation in aggregations)
             {
                 var aggregationFilterFieldName = aggregation.FieldName ?? (aggregation.Filter as INamedFilter)?.FieldName;
 
-                var clonedFilter = filter.Clone() as AndFilter;
-                if (clonedFilter == null)
-                {
-                    clonedFilter = new AndFilter { ChildFilters = new List<IFilter>() { clonedFilter } };
-                }
+                var andFilter = CloneAsAndFilter(filter);
 
                 // For multi-select facet mechanism, we should select
                 // search request filters which do not have the same
                 // names such as aggregation filter
-                clonedFilter.ChildFilters = clonedFilter.ChildFilters
-                    .Where(x =>
-                    {
-                        var result = true;
-
-                        if (x is INamedFilter namedFilter)
-                        {
-                            result = !(aggregationFilterFieldName?.StartsWith(namedFilter.FieldName, true, CultureInfo.InvariantCulture) ?? false);
-                        }
-
-                        return result;
-                    })
+                andFilter.ChildFilters = andFilter.ChildFilters
+                    .Where(x => KeepInAggregationFilter(x, aggregationFilterFieldName))
                     .ToList();
 
-                aggregation.Filter = aggregation.Filter == null ? clonedFilter : aggregation.Filter.And(clonedFilter);
+                aggregation.Filter = aggregation.Filter == null ? andFilter : aggregation.Filter.And(andFilter);
             }
 
             return aggregations;
+        }
+
+        private static AndFilter CloneAsAndFilter(IFilter filter)
+        {
+            var clonedFilter = filter?.Clone() as IFilter;
+
+            return clonedFilter as AndFilter ?? new AndFilter
+            {
+                ChildFilters = clonedFilter == null ? new List<IFilter>() : new List<IFilter> { clonedFilter },
+            };
+        }
+
+        private static bool KeepInAggregationFilter(IFilter filter, string aggregationFilterFieldName)
+        {
+            if (filter is not INamedFilter namedFilter)
+            {
+                return true;
+            }
+
+            // The scope filters added by the authorization handler are always kept,
+            // otherwise a facet on the scope field would count documents outside the caller's scope
+            if (_scopeFieldNames.Contains(namedFilter.FieldName))
+            {
+                return true;
+            }
+
+            return !(aggregationFilterFieldName?.StartsWith(namedFilter.FieldName, true, CultureInfo.InvariantCulture) ?? false);
         }
     }
 }

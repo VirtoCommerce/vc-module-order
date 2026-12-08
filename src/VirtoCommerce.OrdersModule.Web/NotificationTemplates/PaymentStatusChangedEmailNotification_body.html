@@ -78,7 +78,7 @@
                                                                                 <tr>
                                                                                     <td align="left" class="m_-6620541122911233988es-m-p0r m_-6620541122911233988es-m-p0l" style="Margin:0;padding-top:5px;padding-bottom:5px;padding-left:15px;padding-right:15px">
                                                                                         <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:24px;color:#202b3c;font-size:16px">
-                                                                                            Hello <strong>{{ customer_order.customer_name }}</strong> 👋
+                                                                                            Hello <strong>{{ customer_order.customer_name | escape }}</strong> 👋
                                                                                         </p>
                                                                                     </td>
                                                                                 </tr>
@@ -86,7 +86,7 @@
                                                                                     <tr>
                                                                                         <td align="left" class="m_-6620541122911233988es-m-p0r m_-6620541122911233988es-m-p0l" style="Margin:0;padding-top:5px;padding-bottom:15px;padding-left:15px;padding-right:15px">
                                                                                             <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:24px;color:#384860;font-size:16px">
-                                                                                                The status of your payment {{ entry.number }} has been changed from <strong>{{ entry.old_status }}</strong> to <strong>{{ entry.new_status }}</strong>
+                                                                                                The status of your payment {{ entry.number | escape }} has been changed from <strong>{{ entry.old_status | escape }}</strong> to <strong>{{ entry.new_status | escape }}</strong>
                                                                                             </p>
                                                                                         </td>
                                                                                     </tr>
@@ -98,7 +98,7 @@
                                                                                 </tr>
                                                                                 <tr>
                                                                                     <td align="left" class="m_-6620541122911233988es-m-p0r m_-6620541122911233988es-m-p0l" style="Margin:0;padding-top:5px;padding-bottom:10px;padding-left:15px;padding-right:15px">
-                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:24px;color:#384860;font-size:16px">No. Invoice: <a href><span style="text-decoration:underline;color:#f0ad4e;font-size:16px">{{customer_order.number}}</span></a></p>
+                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:24px;color:#384860;font-size:16px">No. Invoice: <a href><span style="text-decoration:underline;color:#f0ad4e;font-size:16px">{{ customer_order.number | escape }}</span></a></p>
                                                                                     </td>
                                                                                 </tr>
                                                                             </tbody>
@@ -124,7 +124,7 @@
                                                                                             <tbody>
                                                                                                 <tr>
                                                                                                     <td align="center" style="padding:0;Margin:0;font-size:0px">
-                                                                                                        <img class="m_-6620541122911233988adapt-img CToWUd" src="{{line_item.image_url}}"
+                                                                                                        <img class="m_-6620541122911233988adapt-img CToWUd" src="{{ line_item.image_url | escape }}"
                                                                                                              alt="" style="display:block;border:0;outline:none;text-decoration:none" width="85" data-bit="iit">
                                                                                                     </td>
                                                                                                 </tr>
@@ -145,12 +145,12 @@
                                                                                             <tbody>
                                                                                                 <tr>
                                                                                                     <td align="left" style="padding:0;Margin:0">
-                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:23px;color:#202b3c;font-size:15px"><strong>{{line_item.name}}</strong></p>
+                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:23px;color:#202b3c;font-size:15px"><strong>{{ line_item.name | escape }}</strong></p>
                                                                                                     </td>
                                                                                                 </tr>
                                                                                                 <tr>
                                                                                                     <td align="left" style="padding:0;Margin:0;padding-top:5px">
-                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:21px;color:#94a3b8;font-size:14px">Code: {{line_item.sku}}</p>
+                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:21px;color:#94a3b8;font-size:14px">Code: {{ line_item.sku | escape }}</p>
                                                                                                     </td>
                                                                                                 </tr>
                                                                                             </tbody>
@@ -190,7 +190,7 @@
                                                                                             <tbody>
                                                                                                 <tr>
                                                                                                     <td align="right" style="padding:0;Margin:0;padding-top:25px">
-                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:23px;color:#202b3c;font-size:15px"><strong>{{line_item.price}} {{line_item.currency}}</strong></p>
+                                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:23px;color:#202b3c;font-size:15px"><strong>{{line_item.price}} {{ line_item.currency | escape }}</strong></p>
                                                                                                     </td>
                                                                                                 </tr>
                                                                                             </tbody>
@@ -217,7 +217,7 @@
                                                                             <tbody>
                                                                                 <tr>
                                                                                     <td align="right" class="m_-6620541122911233988es-m-txt-r" style="padding:0;Margin:0;padding-bottom:15px;padding-top:20px;padding-left:30px">
-                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:32px;color:#202b3c;font-size:16px">Subtotal:&nbsp;<strong>{{customer_order.sub_total}} {{customer_order.currency}}</strong><br>Discount:&nbsp;<strong>{{customer_order.discount_total}} {{customer_order.currency}}</strong><br>Tax:&nbsp;<strong>{{customer_order.discount_total}} {{customer_order.currency}}</strong><br><strong>Total: {{customer_order.total}} {{customer_order.currency}}</strong></p>
+                                                                                        <p style="Margin:0;font-family:helvetica,'helvetica neue',arial,verdana,sans-serif;line-height:32px;color:#202b3c;font-size:16px">Subtotal:&nbsp;<strong>{{customer_order.sub_total}} {{ customer_order.currency | escape }}</strong><br>Discount:&nbsp;<strong>{{customer_order.discount_total}} {{ customer_order.currency | escape }}</strong><br>Tax:&nbsp;<strong>{{customer_order.discount_total}} {{ customer_order.currency | escape }}</strong><br><strong>Total: {{customer_order.total}} {{ customer_order.currency | escape }}</strong></p>
                                                                                     </td>
                                                                                 </tr>
                                                                             </tbody>

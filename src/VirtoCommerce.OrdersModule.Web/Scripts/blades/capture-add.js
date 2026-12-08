@@ -21,7 +21,8 @@ angular.module('virtoCommerce.orderModule')
         var newTransactionId = `${blade.payment.number}-${(maxSuffix + 1).toString().padStart(3, '0')}`;
 
         blade.title = 'orders.blades.capture-add.title';
-        blade.subtitle = newTransactionId;
+        blade.subtitle = 'orders.blades.capture-add.subtitle';
+        blade.subtitleValues = { number: newTransactionId };
 
 
         blade.initialize = function () {
