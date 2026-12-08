@@ -33,16 +33,49 @@ namespace VirtoCommerce.OrdersModule.Data.Services
 
         public override Task SaveChangesAsync(IList<PaymentIn> models)
         {
-            if (models == null)
-            {
-                throw new ArgumentNullException(nameof(models));
-            }
+            ArgumentNullException.ThrowIfNull(models);
 
-            return DoBulkActionsWithOrderAggregate(models, (order, payment) =>
+            return SaveChangesInternalAsync(models);
+        }
+
+        private async Task SaveChangesInternalAsync(IList<PaymentIn> models)
+        {
+            await EnsurePaymentsStayInTheirOrders(models);
+
+            await DoBulkActionsWithOrderAggregate(models, (order, payment) =>
             {
                 order.InPayments.Remove(payment);
                 order.InPayments.Add(payment);
             });
+        }
+
+        /// <summary>
+        /// A stored payment can only be saved into the order it belongs to. Otherwise a caller authorized
+        /// for one order could replace a payment of another order by sending its id with a different OrderId.
+        /// </summary>
+        protected virtual async Task EnsurePaymentsStayInTheirOrders(IList<PaymentIn> payments)
+        {
+            var paymentIds = payments
+                .Where(x => !x.IsTransient() && !string.IsNullOrEmpty(x.OrderId))
+                .Select(x => x.Id)
+                .Distinct()
+                .ToList();
+
+            if (paymentIds.Count == 0)
+            {
+                return;
+            }
+
+            var storedPayments = await GetAsync(paymentIds, responseGroup: null, clone: false);
+
+            foreach (var storedPayment in storedPayments)
+            {
+                var movedPayment = payments.FirstOrDefault(x => x.Id == storedPayment.Id && !x.OrderId.EqualsIgnoreCase(storedPayment.OrderId));
+                if (movedPayment != null)
+                {
+                    throw new InvalidOperationException($"Payment {movedPayment.Id} belongs to another order and cannot be saved into order {movedPayment.OrderId}.");
+                }
+            }
         }
 
         public override async Task DeleteAsync(IList<string> ids, bool softDelete = false)
