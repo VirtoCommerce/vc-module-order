@@ -47,7 +47,6 @@
         }
       },
       "customerOrder-item-detail": {
-        "title": "{{name}}",
         "labels": {
           "product": "Product name",
           "sku": "SKU"
