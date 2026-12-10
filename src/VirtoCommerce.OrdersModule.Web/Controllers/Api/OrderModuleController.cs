@@ -91,7 +91,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             ("object", "data"),
         ];
 
-        [GeneratedRegex(@"url\(\s*(['""]?)(?!data:)[^'"")]*\1\s*\)", RegexOptions.IgnoreCase)]
+        [GeneratedRegex(@"url\(\s*(?!['""]?\s*data:)[^)]*\)", RegexOptions.IgnoreCase)]
         private static partial Regex NonDataCssUrlPattern();
 
         // WebSettings.LoadImages can't distinguish data: from external, so turning it off to block external
