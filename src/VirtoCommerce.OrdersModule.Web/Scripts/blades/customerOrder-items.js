@@ -39,6 +39,7 @@ angular.module('virtoCommerce.orderModule')
                     id: "listLineItemDetail",
                     controller: 'virtoCommerce.orderModule.customerOrderItemDetailController',
                     template: 'Modules/$(VirtoCommerce.Orders)/Scripts/blades/customerOrder-item-detail.tpl.html',
+                    // a stored name is shown as plain text (AdminAngularJs translates only translation keys)
                     title: item.name,
                     currentEntityId: item.id,
                     order: blade.currentEntity,
