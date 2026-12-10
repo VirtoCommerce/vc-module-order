@@ -46,7 +46,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
             objectSettings.WebSettings.LoadImages.Should().BeTrue("images must stay loadable so the shipped template's embedded data: URI logo still renders; SSRF protection comes from the unreachable proxy below, not from blocking images outright");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
-            objectSettings.LoadSettings.Proxy.Should().Be("127.0.0.1:1", "outbound requests must be routed through an unreachable proxy to block SSRF via non-image elements (e.g. iframe, CSS url())");
+            objectSettings.LoadSettings.Proxy.Should().Be("socks5://127.0.0.1:1", "outbound requests must be routed through an unreachable SOCKS5 proxy - not a bare host:port, which an HTTP proxy would still resolve locally - to block SSRF via non-image elements (e.g. iframe, CSS url()) without leaking their hostname to local DNS");
         }
 
         [Fact]

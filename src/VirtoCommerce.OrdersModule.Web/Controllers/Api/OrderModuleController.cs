@@ -75,7 +75,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         : Controller
     {
         private const string NoProxy = "none";
-        private const string UnreachableProxy = "127.0.0.1:1";
+        private const string UnreachableProxy = "socks5://127.0.0.1:1";
 
         // WebSettings.LoadImages can't distinguish data: from external, so turning it off to block external
         // images would also drop the shipped template's embedded logo - and leaving it on made external images
