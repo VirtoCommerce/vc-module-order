@@ -37,8 +37,9 @@
           </VcCol>
           <VcCol>
             <VcField
+              type="datetime"
               :label="$t('ORDERS.PAGES.OPERATION.CREATED')"
-              :model-value="dateTime(entity.createdDate)"
+              :model-value="entity.createdDate"
             />
           </VcCol>
         </VcRow>
@@ -115,8 +116,6 @@
 </template>
 
 <script setup lang="ts">
-import { useDateTime } from "../utils/dateTime";
-
 // capture-detail / refund-detail of the AngularJS module
 import { useBlade, useBladeWidgets, usePermissions } from "@vc-shell/framework";
 import {
@@ -143,9 +142,6 @@ import { useDynamicPropertyCount } from "../composables/useDynamicProps";
 import { useRefundReasons } from "../utils/refundReasons";
 import { statusVariant } from "../utils/status";
 import { searchAnyMember } from "../api";
-
-// Created with its time, in the user's regional format and time zone (VCST-6559)
-const { dateTime } = useDateTime();
 
 defineBlade({ name: "OrderPaymentChildDetails" });
 

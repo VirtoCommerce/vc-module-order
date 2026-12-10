@@ -12,7 +12,7 @@ import "./dashboard";
 // the AngularJS customerOrdersWidget on customerDetail1 / organizationDetail1: orders of the contact or organization
 registerExternalWidget({
   id: "OrdersMemberOrders",
-  title: "Orders",
+  title: "ORDERS.WIDGETS.MEMBER_ORDERS",
   component: markRaw(MemberOrdersWidget),
   targetBlades: ["CustomerContactDetails", "CustomerOrganizationDetails"],
 });
