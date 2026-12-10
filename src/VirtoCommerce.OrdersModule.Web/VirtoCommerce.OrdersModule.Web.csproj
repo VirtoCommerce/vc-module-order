@@ -37,6 +37,7 @@
     </SonarQubeSetting>
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.6.0" />
     <PackageReference Include="DinkToPdfCopy" Version="1.0.0" />
     <PackageReference Include="VirtoCommerce.NotificationsModule.TemplateLoader.FileSystem" Version="3.1018.0" />
     <PackageReference Include="VirtoCommerce.PaymentModule.Data" Version="3.1010.0" />
