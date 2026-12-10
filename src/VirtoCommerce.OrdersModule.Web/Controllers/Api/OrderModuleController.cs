@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using DinkToPdf;
@@ -48,7 +49,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 {
     [Route("api/order/customerOrders")]
     [Authorize]
-    public class OrderModuleController(
+    public partial class OrderModuleController(
         ICustomerOrderService customerOrderService,
         ICustomerOrderSearchService searchService,
         ICustomerOrderDataProtectionService customerOrderDataProtectionService,
@@ -76,10 +77,19 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         // wkhtmltopdf's own keyword for "no proxy, connect directly" (loadsettings.cc: `if (!strcmp(proxy,"none"))`).
         private const string NoProxy = "none";
 
-        // A loopback address nothing listens on: every outbound request the renderer makes (images, iframes,
-        // external stylesheets/fonts, or anything loaded via embedded JavaScript) fails at connect time instead of
-        // reaching its target.
+        // A loopback address nothing listens on, so a resource the renderer still attempts over the network
+        // (iframes, external stylesheets/fonts) never reaches its target. Unlike a blocked <img>, these aren't
+        // stripped from the HTML below, so connecting to this address must stay a prompt failure, not a stall.
         private const string UnreachableProxy = "127.0.0.1:1";
+
+        // Strips the src of a non-data <img> (keeping the rest of the tag) so the renderer never attempts it.
+        // Needed because WebSettings.LoadImages is all-or-nothing: turning it off to block external images would
+        // also drop the shipped template's embedded data: URI logo, and leaving it on - relying on the unreachable
+        // proxy above to block external images - makes wkhtmltopdf hang for minutes per image instead of skipping
+        // it, since a refused proxy connection isn't instant. Stripping the src here keeps the logo while making
+        // external images absent instead of slow.
+        [GeneratedRegex(@"(<img\b[^>]*?\s)src\s*=\s*(?:""(?!data:)[^""]*""|'(?!data:)[^']*')", RegexOptions.IgnoreCase)]
+        private static partial Regex NonDataImageSourcePattern();
 
         /// <summary>
         /// Search customer orders by given criteria
@@ -753,6 +763,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         protected async Task<byte[]> GeneratePdf(string htmlContent)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
+            var renderedHtmlContent = allowExternalResources ? htmlContent : NonDataImageSourcePattern().Replace(htmlContent, "$1");
 
             var doc = new HtmlToPdfDocument
             {
@@ -763,7 +774,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 },
                 Objects = {
                     new ObjectSettings {
-                        HtmlContent = htmlContent,
+                        HtmlContent = renderedHtmlContent,
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,

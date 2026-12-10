@@ -50,7 +50,11 @@ namespace VirtoCommerce.OrdersModule.Tests
             // Assert
             capturedDocument.Should().NotBeNull();
             var objectSettings = capturedDocument.Objects[0];
-            objectSettings.HtmlContent.Should().Be(MaliciousHtmlContent);
+            objectSettings.HtmlContent.Should().Contain("<iframe src=\"file:///etc/passwd\"></iframe>",
+                "non-image elements are left to the renderer's own BlockLocalFileAccess/proxy hardening below");
+            objectSettings.HtmlContent.Should().NotContain("169.254.169.254",
+                "an external image source must be stripped before rendering rather than left for the unreachable " +
+                "proxy to block, since a refused proxy connection isn't instant and would hang the conversion");
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
             objectSettings.WebSettings.LoadImages.Should().BeTrue("images must stay loadable so the shipped template's embedded data: URI logo still renders; SSRF protection comes from the unreachable proxy below, not from blocking images outright");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
@@ -79,6 +83,81 @@ namespace VirtoCommerce.OrdersModule.Tests
             objectSettings.LoadSettings.Proxy.Should().Be("none", "wkhtmltopdf's own keyword for a direct connection");
             objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access is never configurable and must stay blocked regardless of the network switch");
             objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution is never configurable and must stay disabled regardless of the network switch");
+        }
+
+        [Fact]
+        public async Task GeneratePdf_WithExternalImageAndSecureDefault_StripsImageSourceInsteadOfLoadingIt()
+        {
+            // Arrange
+            HtmlToPdfDocument capturedDocument = null;
+            var converterMock = new Mock<IConverter>();
+            converterMock
+                .Setup(x => x.Convert(It.IsAny<IDocument>()))
+                .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
+                .Returns([]);
+
+            var descriptor = ModuleConstants.Settings.General.InvoicePdfAllowExternalResources;
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: null, defaultValue: descriptor.DefaultValue));
+            const string htmlWithExternalImage = "<html><body><img alt=\"logo\" src=\"https://example.com/logo.png\"></body></html>";
+
+            // Act
+            await controller.Generate(htmlWithExternalImage);
+
+            // Assert
+            var objectSettings = capturedDocument.Objects[0];
+            objectSettings.HtmlContent.Should().NotContain("https://example.com/logo.png",
+                "an external image must be stripped before rendering - leaving it for the unreachable proxy to " +
+                "block instead would hang the conversion for minutes rather than skip it instantly");
+            objectSettings.HtmlContent.Should().Contain("alt=\"logo\"",
+                "only the src must be removed, the rest of the tag stays intact");
+        }
+
+        [Fact]
+        public async Task GeneratePdf_WithEmbeddedDataImageAndSecureDefault_KeepsImageSource()
+        {
+            // Arrange
+            HtmlToPdfDocument capturedDocument = null;
+            var converterMock = new Mock<IConverter>();
+            converterMock
+                .Setup(x => x.Convert(It.IsAny<IDocument>()))
+                .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
+                .Returns([]);
+
+            var descriptor = ModuleConstants.Settings.General.InvoicePdfAllowExternalResources;
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: null, defaultValue: descriptor.DefaultValue));
+            const string htmlWithEmbeddedImage = "<html><body><img src=\"data:image/png;base64,AAAA\"></body></html>";
+
+            // Act
+            await controller.Generate(htmlWithEmbeddedImage);
+
+            // Assert
+            var objectSettings = capturedDocument.Objects[0];
+            objectSettings.HtmlContent.Should().Contain("data:image/png;base64,AAAA",
+                "an embedded data: image never touches the network, so it must render regardless of this setting");
+        }
+
+        [Fact]
+        public async Task GeneratePdf_WithExternalImageAndAllowExternalResourcesEnabled_KeepsImageSource()
+        {
+            // Arrange
+            HtmlToPdfDocument capturedDocument = null;
+            var converterMock = new Mock<IConverter>();
+            converterMock
+                .Setup(x => x.Convert(It.IsAny<IDocument>()))
+                .Callback<IDocument>(doc => capturedDocument = (HtmlToPdfDocument)doc)
+                .Returns([]);
+
+            var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: true, defaultValue: false));
+            const string htmlWithExternalImage = "<html><body><img src=\"https://example.com/logo.png\"></body></html>";
+
+            // Act
+            await controller.Generate(htmlWithExternalImage);
+
+            // Assert
+            var objectSettings = capturedDocument.Objects[0];
+            objectSettings.HtmlContent.Should().Contain("https://example.com/logo.png",
+                "with external resources explicitly allowed, the store administrator has opted into the renderer " +
+                "actually fetching them - stripping it here would silently defeat that choice");
         }
 
         private static ISettingsManager CreateSettingsManager(bool? storedValue, object defaultValue)
