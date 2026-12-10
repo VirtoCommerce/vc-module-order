@@ -1,32 +1,18 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using DinkToPdf;
 using DinkToPdf.Contracts;
 using FluentAssertions;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
 using Moq;
 using Scriban;
 using Scriban.Runtime;
-using VirtoCommerce.CartModule.Core.Services;
-using VirtoCommerce.CoreModule.Core.Common;
-using VirtoCommerce.NotificationsModule.Core.Services;
 using VirtoCommerce.OrdersModule.Core;
-using VirtoCommerce.OrdersModule.Core.Model;
-using VirtoCommerce.OrdersModule.Core.Services;
-using VirtoCommerce.OrdersModule.Web.Controllers.Api;
-using VirtoCommerce.Platform.Core.Caching;
-using VirtoCommerce.Platform.Core.ChangeLog;
-using VirtoCommerce.Platform.Core.Json;
 using VirtoCommerce.Platform.Core.Settings;
-using VirtoCommerce.StoreModule.Core.Services;
 using Xunit;
+using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
@@ -39,19 +25,28 @@ namespace VirtoCommerce.OrdersModule.Tests
         [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
         private static partial Regex EmbeddedLogoImageObjectPattern();
 
-        [Theory]
-        [InlineData(false)] // secure default: network blocked
-        [InlineData(true)]  // AllowExternalResources enabled: network allowed
-        public async Task GeneratePdf_RegardlessOfAllowExternalResources_StillRendersEmbeddedLogo(bool allowExternalResources)
+        [Fact]
+        public async Task GeneratePdf_RegardlessOfAllowExternalResources_StillRendersEmbeddedLogo()
         {
-            // Arrange: goes through the real controller method so this fails if LoadImages is ever re-tied to the setting.
+            // Arrange: goes through the real controller method so this fails if LoadImages is ever re-tied to the
+            // setting. Both cases share one converter and run in this fixed order (secure default first) rather
+            // than as separate [Theory] cases, because wkhtmltopdf caches the decoded data: image at the process
+            // level - as independent xUnit cases, the secure-default case could pass on a cache already warmed by
+            // the other case, regardless of which order xUnit happens to run them in.
             var converter = new BasicConverter(new PdfTools());
-            var controller = CreateController(converter, CreateSettingsManager(allowExternalResources));
 
-            // Act
+            // Act / Assert: secure default (external resources blocked)
+            await AssertEmbeddedLogoRenders(converter, allowExternalResources: false);
+
+            // Act / Assert: AllowExternalResources enabled
+            await AssertEmbeddedLogoRenders(converter, allowExternalResources: true);
+        }
+
+        private static async Task AssertEmbeddedLogoRenders(IConverter converter, bool allowExternalResources)
+        {
+            var controller = CreateController(converter, CreateSettingsManager(allowExternalResources));
             var pdfBytes = await controller.Generate(RenderInvoiceHtml());
 
-            // Assert
             var pdfText = Encoding.Latin1.GetString(pdfBytes);
             EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
                 "the embedded data: URI logo must render regardless of the AllowExternalResources setting, " +
@@ -67,90 +62,9 @@ namespace VirtoCommerce.OrdersModule.Tests
             return settingsManagerMock.Object;
         }
 
-        private static TestableOrderModuleController CreateController(IConverter converter, ISettingsManager settingsManager)
+        private static string RenderInvoiceHtml()
         {
-            return new TestableOrderModuleController(
-                Mock.Of<ICustomerOrderService>(),
-                Mock.Of<ICustomerOrderSearchService>(),
-                Mock.Of<ICustomerOrderDataProtectionService>(),
-                Mock.Of<IStoreService>(),
-                Mock.Of<ITenantUniqueNumberGenerator>(),
-                Mock.Of<IPlatformMemoryCache>(),
-                Mock.Of<ICustomerOrderStatisticService>(),
-                Mock.Of<ICustomerOrderBuilder>(),
-                Mock.Of<IShoppingCartService>(),
-                Mock.Of<IChangeLogSearchService>(),
-                Mock.Of<INotificationTemplateRenderer>(),
-                Mock.Of<INotificationSearchService>(),
-                Mock.Of<ICustomerOrderTotalsCalculator>(),
-                Mock.Of<IAuthorizationService>(),
-                converter,
-                Mock.Of<IConfiguration>(),
-                Options.Create(new HtmlToPdfOptions()),
-                Options.Create(new OutputJsonSerializerSettings()),
-                Mock.Of<FluentValidation.IValidator<CustomerOrder>>(),
-                settingsManager,
-                Mock.Of<IPaymentRequestConverter>(),
-                Mock.Of<ICustomerOrderPaymentService>());
-        }
-
-        private sealed class TestableOrderModuleController(
-            ICustomerOrderService customerOrderService,
-            ICustomerOrderSearchService searchService,
-            ICustomerOrderDataProtectionService customerOrderDataProtectionService,
-            IStoreService storeService,
-            ITenantUniqueNumberGenerator numberGenerator,
-            IPlatformMemoryCache platformMemoryCache,
-            ICustomerOrderStatisticService customerOrderStatisticService,
-            ICustomerOrderBuilder customerOrderBuilder,
-            IShoppingCartService cartService,
-            IChangeLogSearchService changeLogSearchService,
-            INotificationTemplateRenderer notificationTemplateRenderer,
-            INotificationSearchService notificationSearchService,
-            ICustomerOrderTotalsCalculator totalsCalculator,
-            IAuthorizationService authorizationService,
-            IConverter converter,
-            IConfiguration configuration,
-            IOptions<HtmlToPdfOptions> htmlToPdfOptions,
-            IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
-            FluentValidation.IValidator<CustomerOrder> customerOrderValidator,
-            ISettingsManager settingsManager,
-            IPaymentRequestConverter paymentRequestConverter,
-            ICustomerOrderPaymentService customerOrderPaymentService)
-            : OrderModuleController(
-                customerOrderService,
-                searchService,
-                customerOrderDataProtectionService,
-                storeService,
-                numberGenerator,
-                platformMemoryCache,
-                customerOrderStatisticService,
-                customerOrderBuilder,
-                cartService,
-                changeLogSearchService,
-                notificationTemplateRenderer,
-                notificationSearchService,
-                totalsCalculator,
-                authorizationService,
-                converter,
-                configuration,
-                htmlToPdfOptions,
-                outputJsonSerializerSettings,
-                customerOrderValidator,
-                settingsManager,
-                paymentRequestConverter,
-                customerOrderPaymentService)
-        {
-            public Task<byte[]> Generate(string htmlContent)
-            {
-                return GeneratePdf(htmlContent);
-            }
-        }
-
-        private static string RenderInvoiceHtml([CallerFilePath] string testFilePath = "")
-        {
-            var templatePath = GetInvoiceTemplatePath(testFilePath);
-            var templateText = File.ReadAllText(templatePath);
+            var templateText = File.ReadAllText(GetInvoiceTemplatePath());
             var template = Template.ParseLiquid(templateText);
 
             var lineItem = new ScriptObject
@@ -177,15 +91,6 @@ namespace VirtoCommerce.OrdersModule.Tests
             var context = new LiquidTemplateContext();
             context.PushGlobal(new ScriptObject { ["customer_order"] = customerOrder });
             return template.Render(context);
-        }
-
-        private static string GetInvoiceTemplatePath(string testFilePath)
-        {
-            var testProjectDirectory = Path.GetDirectoryName(testFilePath)!;
-            return Path.GetFullPath(Path.Combine(
-                testProjectDirectory,
-                "..", "..",
-                "src", "VirtoCommerce.OrdersModule.Web", "NotificationTemplates", "InvoiceEmailNotification_body.html"));
         }
     }
 }

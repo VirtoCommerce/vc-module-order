@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Scriban;
 using Scriban.Runtime;
 using Xunit;
+using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
@@ -66,15 +66,6 @@ namespace VirtoCommerce.OrdersModule.Tests
                 renderedHtml.Should().NotContain(maliciousValue);
                 renderedHtml.Should().Contain(System.Net.WebUtility.HtmlEncode(maliciousValue));
             }
-        }
-
-        private static string GetInvoiceTemplatePath([CallerFilePath] string testFilePath = "")
-        {
-            var testProjectDirectory = Path.GetDirectoryName(testFilePath)!;
-            return Path.GetFullPath(Path.Combine(
-                testProjectDirectory,
-                "..", "..",
-                "src", "VirtoCommerce.OrdersModule.Web", "NotificationTemplates", "InvoiceEmailNotification_body.html"));
         }
     }
 }

@@ -2,23 +2,11 @@ using System.Threading.Tasks;
 using DinkToPdf;
 using DinkToPdf.Contracts;
 using FluentAssertions;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
 using Moq;
-using VirtoCommerce.CartModule.Core.Services;
-using VirtoCommerce.CoreModule.Core.Common;
-using VirtoCommerce.NotificationsModule.Core.Services;
 using VirtoCommerce.OrdersModule.Core;
-using VirtoCommerce.OrdersModule.Core.Model;
-using VirtoCommerce.OrdersModule.Core.Services;
-using VirtoCommerce.OrdersModule.Web.Controllers.Api;
-using VirtoCommerce.Platform.Core.Caching;
-using VirtoCommerce.Platform.Core.ChangeLog;
-using VirtoCommerce.Platform.Core.Json;
 using VirtoCommerce.Platform.Core.Settings;
-using VirtoCommerce.StoreModule.Core.Services;
 using Xunit;
+using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
@@ -167,86 +155,6 @@ namespace VirtoCommerce.OrdersModule.Tests
                 .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources.Name, null, null))
                 .ReturnsAsync(new ObjectSettingEntry { Value = storedValue, DefaultValue = defaultValue });
             return settingsManagerMock.Object;
-        }
-
-        private static TestableOrderModuleController CreateController(IConverter converter, ISettingsManager settingsManager)
-        {
-            return new TestableOrderModuleController(
-                Mock.Of<ICustomerOrderService>(),
-                Mock.Of<ICustomerOrderSearchService>(),
-                Mock.Of<ICustomerOrderDataProtectionService>(),
-                Mock.Of<IStoreService>(),
-                Mock.Of<ITenantUniqueNumberGenerator>(),
-                Mock.Of<IPlatformMemoryCache>(),
-                Mock.Of<ICustomerOrderStatisticService>(),
-                Mock.Of<ICustomerOrderBuilder>(),
-                Mock.Of<IShoppingCartService>(),
-                Mock.Of<IChangeLogSearchService>(),
-                Mock.Of<INotificationTemplateRenderer>(),
-                Mock.Of<INotificationSearchService>(),
-                Mock.Of<ICustomerOrderTotalsCalculator>(),
-                Mock.Of<IAuthorizationService>(),
-                converter,
-                Mock.Of<IConfiguration>(),
-                Options.Create(new HtmlToPdfOptions()),
-                Options.Create(new OutputJsonSerializerSettings()),
-                Mock.Of<FluentValidation.IValidator<CustomerOrder>>(),
-                settingsManager,
-                Mock.Of<IPaymentRequestConverter>(),
-                Mock.Of<ICustomerOrderPaymentService>());
-        }
-
-        private sealed class TestableOrderModuleController(
-            ICustomerOrderService customerOrderService,
-            ICustomerOrderSearchService searchService,
-            ICustomerOrderDataProtectionService customerOrderDataProtectionService,
-            IStoreService storeService,
-            ITenantUniqueNumberGenerator numberGenerator,
-            IPlatformMemoryCache platformMemoryCache,
-            ICustomerOrderStatisticService customerOrderStatisticService,
-            ICustomerOrderBuilder customerOrderBuilder,
-            IShoppingCartService cartService,
-            IChangeLogSearchService changeLogSearchService,
-            INotificationTemplateRenderer notificationTemplateRenderer,
-            INotificationSearchService notificationSearchService,
-            ICustomerOrderTotalsCalculator totalsCalculator,
-            IAuthorizationService authorizationService,
-            IConverter converter,
-            IConfiguration configuration,
-            IOptions<HtmlToPdfOptions> htmlToPdfOptions,
-            IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
-            FluentValidation.IValidator<CustomerOrder> customerOrderValidator,
-            ISettingsManager settingsManager,
-            IPaymentRequestConverter paymentRequestConverter,
-            ICustomerOrderPaymentService customerOrderPaymentService)
-            : OrderModuleController(
-                customerOrderService,
-                searchService,
-                customerOrderDataProtectionService,
-                storeService,
-                numberGenerator,
-                platformMemoryCache,
-                customerOrderStatisticService,
-                customerOrderBuilder,
-                cartService,
-                changeLogSearchService,
-                notificationTemplateRenderer,
-                notificationSearchService,
-                totalsCalculator,
-                authorizationService,
-                converter,
-                configuration,
-                htmlToPdfOptions,
-                outputJsonSerializerSettings,
-                customerOrderValidator,
-                settingsManager,
-                paymentRequestConverter,
-                customerOrderPaymentService)
-        {
-            public Task<byte[]> Generate(string htmlContent)
-            {
-                return GeneratePdf(htmlContent);
-            }
         }
     }
 }
