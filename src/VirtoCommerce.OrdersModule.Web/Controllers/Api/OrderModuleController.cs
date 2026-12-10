@@ -74,21 +74,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
-        // wkhtmltopdf's own keyword for "no proxy, connect directly" (loadsettings.cc: `if (!strcmp(proxy,"none"))`).
         private const string NoProxy = "none";
-
-        // A loopback address nothing listens on, so a resource the renderer still attempts over the network
-        // (iframes, external stylesheets/fonts) never reaches its target. Unlike a blocked <img>, these aren't
-        // stripped from the HTML below: whether a refused connection here is as prompt for them as it was slow
-        // for images is unverified - a known residual risk, not a guarantee.
         private const string UnreachableProxy = "127.0.0.1:1";
 
-        // Strips the src of a non-data <img> (keeping the rest of the tag) so the renderer never attempts it.
-        // Needed because WebSettings.LoadImages is all-or-nothing: turning it off to block external images would
-        // also drop the shipped template's embedded data: URI logo, and leaving it on - relying on the unreachable
-        // proxy above to block external images - makes wkhtmltopdf hang for minutes per image instead of skipping
-        // it, since a refused proxy connection isn't instant. Stripping the src here keeps the logo while making
-        // external images absent instead of slow.
+        // WebSettings.LoadImages can't distinguish data: from external, so turning it off to block external
+        // images would also drop the shipped template's embedded logo - and leaving it on made external images
+        // hang for minutes on the unreachable proxy instead of failing fast.
         [GeneratedRegex(@"(<img\b[^>]*?\s)src\s*=\s*(?:""(?!data:)[^""]*""|'(?!data:)[^']*')", RegexOptions.IgnoreCase)]
         private static partial Regex NonDataImageSourcePattern();
 
@@ -802,10 +793,6 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
-                            // Always loadable: embedded data: URIs never touch the network. A disallowed external
-                            // image never reaches here in the first place - its src is stripped above - so this
-                            // flag has nothing left to gate for images; the proxy below is what still matters for
-                            // every other network-loaded resource (iframes, external stylesheets/fonts).
                             LoadImages = true,
                             EnableJavascript = false,
                         },

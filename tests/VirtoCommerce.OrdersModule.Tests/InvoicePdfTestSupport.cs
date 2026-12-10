@@ -20,9 +20,6 @@ using VirtoCommerce.StoreModule.Core.Services;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
-    // Shared between the invoice PDF test files that need a real OrderModuleController instance
-    // (InvoicePdfGenerationTests, InvoicePdfLogoRenderingTests) or the shipped template's file path
-    // (InvoicePdfLogoRenderingTests, InvoiceTemplateEscapingTests), so a constructor change is one edit.
     internal static class InvoicePdfTestSupport
     {
         public static string GetInvoiceTemplatePath([CallerFilePath] string testFilePath = "")
