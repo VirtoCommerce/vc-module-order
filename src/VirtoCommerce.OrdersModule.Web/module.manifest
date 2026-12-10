@@ -4,7 +4,7 @@
   <version>3.1027.0</version>
   <version-tag />
 
-  <platformVersion>3.1107.0</platformVersion>
+  <platformVersion>3.1112.0</platformVersion>
   <dependencies>
     <!-- optional: the admin UIs this module plugs into, at the releases its UI is built against -->
     <dependency id="VirtoCommerce.AdminAngularJs" version="3.1101.0" optional="true" />
