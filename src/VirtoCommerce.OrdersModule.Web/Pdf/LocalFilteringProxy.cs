@@ -26,6 +26,8 @@ internal static class LocalFilteringProxy
     private static readonly byte[] _connectionEstablishedResponse =
         Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
 
+    private static readonly byte[] _headerTerminator = "\r\n\r\n"u8.ToArray();
+
     private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.PublicationOnly);
 
     public static string Address => _address.Value;
@@ -213,17 +215,8 @@ internal static class LocalFilteringProxy
 
     private static int IndexOfHeaderTerminator(MemoryStream buffer)
     {
-        var data = buffer.GetBuffer();
-        var length = (int)buffer.Length;
-        for (var i = 0; i + 3 < length; i++)
-        {
-            if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
-            {
-                return i;
-            }
-        }
-
-        return -1;
+        var data = new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length);
+        return data.IndexOf(_headerTerminator);
     }
 
     private static async Task<IPAddress> ResolveAllowedAddressAsync(string host, CancellationToken token)
@@ -248,6 +241,25 @@ internal static class LocalFilteringProxy
         return Array.Find(addresses, address => !IsBlockedAddress(address));
     }
 
+    // IPv4 range boundaries below, named after the octet(s) that identify each blocked range.
+    private const byte AllZerosFirstOctet = 0; // 0.0.0.0/8
+    private const byte ClassAPrivateFirstOctet = 10; // 10.0.0.0/8
+    private const byte CarrierGradeNatFirstOctet = 100; // 100.64.0.0/10 (CGNAT)
+    private const byte CarrierGradeNatSecondOctetMin = 64;
+    private const byte CarrierGradeNatSecondOctetMax = 127;
+    private const byte LinkLocalFirstOctet = 169; // 169.254.0.0/16 (link-local, cloud metadata)
+    private const byte LinkLocalSecondOctet = 254;
+    private const byte ClassBPrivateFirstOctet = 172; // 172.16.0.0/12
+    private const byte ClassBPrivateSecondOctetMin = 16;
+    private const byte ClassBPrivateSecondOctetMax = 31;
+    private const byte ClassCPrivateFirstOctet = 192; // 192.168.0.0/16
+    private const byte ClassCPrivateSecondOctet = 168;
+    private const byte MulticastAndReservedFirstOctetMin = 224;
+
+    // fc00::/7 (IPv6 unique local) boundaries.
+    private const byte UniqueLocalMask = 0xfe;
+    private const byte UniqueLocalPrefix = 0xfc;
+
     /// <summary>
     /// True for an address an invoice template must never be allowed to reach even when external resources
     /// are enabled - loopback, link-local (which is where a cloud's instance-metadata endpoint lives, e.g.
@@ -265,34 +277,39 @@ internal static class LocalFilteringProxy
             return true;
         }
 
-        if (address.AddressFamily == AddressFamily.InterNetwork)
+        return address.AddressFamily switch
         {
-            var bytes = address.GetAddressBytes();
-            return bytes[0] switch
-            {
-                0 => true, // 0.0.0.0/8
-                10 => true, // 10.0.0.0/8
-                100 => bytes[1] is >= 64 and <= 127, // 100.64.0.0/10 (CGNAT)
-                169 => bytes[1] == 254, // 169.254.0.0/16 (link-local, cloud metadata)
-                172 => bytes[1] is >= 16 and <= 31, // 172.16.0.0/12
-                192 => bytes[1] == 168, // 192.168.0.0/16
-                >= 224 => true, // multicast and reserved
-                _ => false,
-            };
+            AddressFamily.InterNetwork => IsBlockedIPv4Address(address),
+            AddressFamily.InterNetworkV6 => IsBlockedIPv6Address(address),
+            _ => true,
+        };
+    }
+
+    private static bool IsBlockedIPv4Address(IPAddress address)
+    {
+        var bytes = address.GetAddressBytes();
+        return bytes[0] switch
+        {
+            AllZerosFirstOctet => true,
+            ClassAPrivateFirstOctet => true,
+            CarrierGradeNatFirstOctet => bytes[1] is >= CarrierGradeNatSecondOctetMin and <= CarrierGradeNatSecondOctetMax,
+            LinkLocalFirstOctet => bytes[1] == LinkLocalSecondOctet,
+            ClassBPrivateFirstOctet => bytes[1] is >= ClassBPrivateSecondOctetMin and <= ClassBPrivateSecondOctetMax,
+            ClassCPrivateFirstOctet => bytes[1] == ClassCPrivateSecondOctet,
+            >= MulticastAndReservedFirstOctetMin => true,
+            _ => false,
+        };
+    }
+
+    private static bool IsBlockedIPv6Address(IPAddress address)
+    {
+        if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
+        {
+            return true;
         }
 
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
-            {
-                return true;
-            }
-
-            var firstByte = address.GetAddressBytes()[0];
-            return (firstByte & 0xfe) == 0xfc; // fc00::/7 (unique local)
-        }
-
-        return true;
+        var firstByte = address.GetAddressBytes()[0];
+        return (firstByte & UniqueLocalMask) == UniqueLocalPrefix;
     }
 
     private sealed class ProxyRequestHead(string host, int port, bool isConnect, byte[] rawHead)
