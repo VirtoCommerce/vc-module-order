@@ -65,7 +65,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderTotalsCalculator totalsCalculator,
         IAuthorizationService authorizationService,
         IConverter converter,
-        Microsoft.Extensions.Configuration.IConfiguration configuration,
+        IConfiguration configuration,
         IOptions<HtmlToPdfOptions> htmlToPdfOptions,
         IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
         IValidator<CustomerOrder> customerOrderValidator,
@@ -74,9 +74,6 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
-        // wkhtmltopdf's own keyword for a direct connection - no proxy.
-        private const string NoProxy = "none";
-
         private const int MaxDashboardStatisticsRangeMonths = 60;
         private const int MonthsInYear = 12;
         private const int MaxOrderChangesToSearchWithoutPrices = 10_000;
@@ -772,9 +769,32 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         protected async Task<byte[]> GeneratePdf(string htmlContent)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
-            var proxy = allowExternalResources ? NoProxy : LocalDenyProxy.Address;
+            var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
 
-            var doc = new HtmlToPdfDocument
+            var doc = CreatePdfDocument(htmlContent);
+            foreach (var objectSettings in doc.Objects)
+            {
+                objectSettings.WebSettings.EnableJavascript = false;
+                objectSettings.LoadSettings.BlockLocalFileAccess = true;
+                objectSettings.LoadSettings.Proxy = proxy;
+            }
+
+            var conversionTask = Task.Run(() => converter.Convert(doc));
+            var timeout = htmlToPdfOptions.Value.ConversionTimeout;
+            if (await Task.WhenAny(conversionTask, Task.Delay(timeout)) != conversionTask)
+            {
+                // converter is a process-wide SynchronizedConverter: this only stops the current request from
+                // waiting forever, it does not cancel the native call, which keeps holding the converter until
+                // it eventually returns - other PDF generation stays blocked behind it either way.
+                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
+            }
+
+            return await conversionTask;
+        }
+
+        protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
+        {
+            return new HtmlToPdfDocument
             {
                 GlobalSettings = {
                     PaperSize = EnumUtility.SafeParse(htmlToPdfOptions.Value.PaperSize, PaperKind.A4),
@@ -788,18 +808,10 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
                             LoadImages = true,
-                            EnableJavascript = false,
-                        },
-                        LoadSettings = {
-                            BlockLocalFileAccess = true,
-                            Proxy = proxy,
                         },
                     }
                 }
             };
-            var result = converter.Convert(doc);
-
-            return result;
         }
 
         /// <summary>
