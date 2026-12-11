@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Period för statistik på instrumentpanelen (månader)",
       "description": "Anger hur många månader som ingår i beräkningen av statistiken på instrumentpanelen. Standard är 12 månader"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Tillåt externa resurser i faktura-PDF",
+      "description": "Tillåter faktura-PDF-renderaren att ladda bilder (och andra externa resurser) från vilken adress som helst. Håll avaktiverad för att förhindra Server-Side Request Forgery; åtkomst till lokala filer och körning av JavaScript förblir blockerade oavsett"
     }
   },
   "module": {

@@ -5,16 +5,15 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="10.1.0">
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" />
     <PackageReference Include="FluentAssertions" Version="[7.2.2, 8.0.0)" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Scriban" Version="7.2.5" />
-    
-    
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.v3.runner.console" Version="3.2.2">
       <PrivateAssets>all</PrivateAssets>
@@ -34,4 +33,17 @@
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Data\VirtoCommerce.OrdersModule.Data.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Web\VirtoCommerce.OrdersModule.Web.csproj" />
   </ItemGroup>
+
+  <!--
+    NETSDK1206 names only DinkToPdfCopy's win7-x64/win7-x86 folders as version-specific RIDs the portable RID
+    graph (since .NET 8) won't resolve - linux-x64/osx-x64 are ordinary current RIDs and the SDK already copies
+    their native library on those platforms. So only Windows needs the native wkhtmltopdf library copied
+    explicitly here, or tests using a real IConverter fail with DllNotFoundException.
+  -->
+  <Target Name="CopyDinkToPdfNativeLibrary" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup>
+      <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\win7-x64\native\libwkhtmltox.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('%(_DinkToPdfNativeLib.Identity)')" />
+  </Target>
 </Project>

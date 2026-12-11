@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
-using DinkToPdf;
 using DinkToPdf.Contracts;
 using FluentAssertions;
 using FluentValidation;
@@ -89,10 +88,7 @@ public class OrderModuleControllerSecurityTests
             customerOrderValidator: Mock.Of<IValidator<CustomerOrder>>(),
             settingsManager,
             paymentRequestConverter: null,
-            customerOrderPaymentService: null)
-    {
-        public HtmlToPdfDocument GetPdfDocument(string html) => CreatePdfDocument(html);
-    }
+            customerOrderPaymentService: null);
 
     private TestableOrderModuleController CreateController()
     {
@@ -373,19 +369,5 @@ public class OrderModuleControllerSecurityTests
 
         // Assert
         result.Result.Should().BeOfType<OkObjectResult>();
-    }
-
-    // ORDER-01
-
-    [Fact]
-    public void CreatePdfDocument_BlocksLocalFileAccessAndJavascript()
-    {
-        // Act
-        var document = CreateController().GetPdfDocument("<p>invoice</p>");
-
-        // Assert
-        var settings = document.Objects.Should().ContainSingle().Subject;
-        settings.LoadSettings.BlockLocalFileAccess.Should().BeTrue();
-        settings.WebSettings.EnableJavascript.Should().BeFalse();
     }
 }

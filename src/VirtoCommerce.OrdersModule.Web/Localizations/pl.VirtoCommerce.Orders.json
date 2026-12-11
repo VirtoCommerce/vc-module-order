@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Zakres statystyk pulpitu (miesiące)",
       "description": "Określa liczbę miesięcy do uwzględnienia w obliczeniach statystyk pulpitu. Domyślnie 12 miesięcy"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Zezwól na zasoby zewnętrzne w PDF faktury",
+      "description": "Umożliwia mechanizmowi renderowania PDF faktury ładowanie obrazów (i innych zasobów zewnętrznych) z dowolnego adresu. Pozostaw wyłączone, aby zapobiec atakom typu Server-Side Request Forgery; dostęp do plików lokalnych i wykonywanie kodu JavaScript pozostają zablokowane niezależnie od tego ustawienia"
     }
   },
   "module": {

@@ -31,11 +31,11 @@ using VirtoCommerce.OrdersModule.Core.Notifications;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Data.Authorization;
 using VirtoCommerce.OrdersModule.Data.Caching;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Data;
 using VirtoCommerce.PaymentModule.Model.Requests;
 using VirtoCommerce.Platform.Core.Caching;
-using VirtoCommerce.Platform.Core.Domain;
 using VirtoCommerce.Platform.Core.ChangeLog;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Json;
@@ -659,7 +659,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new InvalidOperationException("Document could not be rendered because InvoiceEmailNotification template is empty.");
             }
 
-            var result = GeneratePdf(message.Body);
+            var result = await GeneratePdf(message.Body);
 
             return new FileContentResult(result, "application/pdf");
         }
@@ -766,17 +766,32 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        private byte[] GeneratePdf(string htmlContent)
+        protected async Task<byte[]> GeneratePdf(string htmlContent)
         {
-            var doc = CreatePdfDocument(htmlContent);
-            var result = converter.Convert(doc);
+            var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
+            var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
 
-            return result;
+            var doc = CreatePdfDocument(htmlContent);
+            foreach (var objectSettings in doc.Objects)
+            {
+                objectSettings.WebSettings.EnableJavascript = false;
+                objectSettings.LoadSettings.BlockLocalFileAccess = true;
+                objectSettings.LoadSettings.Proxy = proxy;
+            }
+
+            var conversionTask = Task.Run(() => converter.Convert(doc));
+            var timeout = htmlToPdfOptions.Value.ConversionTimeout;
+            if (await Task.WhenAny(conversionTask, Task.Delay(timeout)) != conversionTask)
+            {
+                // converter is a process-wide SynchronizedConverter: this only stops the current request from
+                // waiting forever, it does not cancel the native call, which keeps holding the converter until
+                // it eventually returns - other PDF generation stays blocked behind it either way.
+                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
+            }
+
+            return await conversionTask;
         }
 
-        /// <summary>
-        /// The invoice HTML is rendered from order data, so the converter must not run scripts or read local files.
-        /// </summary>
         protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
         {
             return new HtmlToPdfDocument
@@ -789,8 +804,11 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Objects = {
                     new ObjectSettings {
                         HtmlContent = htmlContent,
-                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize, EnableJavascript = false },
-                        LoadSettings = { BlockLocalFileAccess = true },
+                        WebSettings = {
+                            DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
+                            MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
+                            LoadImages = true,
+                        },
                     }
                 }
             };

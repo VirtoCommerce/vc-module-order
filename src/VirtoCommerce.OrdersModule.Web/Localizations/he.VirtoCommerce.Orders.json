@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "טווח הסטטיסטיקות בלוח הבקרה (חודשים)",
       "description": "מגדיר את מספר החודשים שייכללו בחישובי הסטטיסטיקות בלוח הבקרה. ברירת המחדל היא 12 חודשים"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "אפשר משאבים חיצוניים ב-PDF של חשבונית",
+      "description": "מאפשר לממיר ה-PDF של החשבונית לטעון תמונות (וכל משאב חיצוני אחר) מכל כתובת. השאר מושבת כדי למנוע Server-Side Request Forgery; גישה לקבצים מקומיים והרצת JavaScript נשארות חסומות בכל מקרה"
     }
   },
   "module": {
