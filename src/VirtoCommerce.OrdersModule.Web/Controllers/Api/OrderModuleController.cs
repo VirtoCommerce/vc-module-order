@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using AngleSharp;
 using DinkToPdf;
 using DinkToPdf.Contracts;
 using FluentValidation;
@@ -33,6 +31,7 @@ using VirtoCommerce.OrdersModule.Core.Notifications;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Data.Authorization;
 using VirtoCommerce.OrdersModule.Data.Caching;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Data;
 using VirtoCommerce.PaymentModule.Model.Requests;
@@ -50,7 +49,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 {
     [Route("api/order/customerOrders")]
     [Authorize]
-    public partial class OrderModuleController(
+    public class OrderModuleController(
         ICustomerOrderService customerOrderService,
         ICustomerOrderSearchService searchService,
         ICustomerOrderDataProtectionService customerOrderDataProtectionService,
@@ -75,60 +74,8 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         ICustomerOrderPaymentService customerOrderPaymentService)
         : Controller
     {
+        // wkhtmltopdf's own keyword for a direct connection - no proxy.
         private const string NoProxy = "none";
-
-        private static readonly (string Tag, string Attribute)[] _externalResourceReferences =
-        [
-            ("img", "src"),
-            ("iframe", "src"),
-            ("script", "src"),
-            ("video", "src"),
-            ("audio", "src"),
-            ("source", "src"),
-            ("track", "src"),
-            ("embed", "src"),
-            ("link", "href"),
-            ("object", "data"),
-        ];
-
-        [GeneratedRegex(@"url\(\s*(?!['""]?\s*data:)[^)]*\)", RegexOptions.IgnoreCase)]
-        private static partial Regex NonDataCssUrlPattern();
-
-        // WebSettings.LoadImages can't distinguish data: from external, so turning it off to block external
-        // images would also drop the shipped template's embedded logo.
-        private static async Task<string> SanitizeExternalResourcesAsync(string htmlContent)
-        {
-            using var context = AngleSharp.BrowsingContext.New(AngleSharp.Configuration.Default);
-            using var document = await context.OpenAsync(req => req.Content(htmlContent));
-
-            foreach (var (tag, attribute) in _externalResourceReferences)
-            {
-                foreach (var element in document.QuerySelectorAll(tag).ToList())
-                {
-                    var value = element.GetAttribute(attribute);
-                    if (!string.IsNullOrEmpty(value) && !value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        element.RemoveAttribute(attribute);
-                    }
-                }
-            }
-
-            foreach (var element in document.QuerySelectorAll("[style]").ToList())
-            {
-                var style = element.GetAttribute("style");
-                if (!string.IsNullOrEmpty(style) && style.Contains("url(", StringComparison.OrdinalIgnoreCase))
-                {
-                    element.SetAttribute("style", NonDataCssUrlPattern().Replace(style, "url()"));
-                }
-            }
-
-            foreach (var styleElement in document.QuerySelectorAll("style").ToList())
-            {
-                styleElement.TextContent = NonDataCssUrlPattern().Replace(styleElement.TextContent, "url()");
-            }
-
-            return document.DocumentElement.OuterHtml;
-        }
 
         private const int MaxDashboardStatisticsRangeMonths = 60;
         private const int MonthsInYear = 12;
@@ -825,7 +772,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         protected async Task<byte[]> GeneratePdf(string htmlContent)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
-            var sanitizedHtmlContent = allowExternalResources ? htmlContent : await SanitizeExternalResourcesAsync(htmlContent);
+            var proxy = allowExternalResources ? NoProxy : LocalDenyProxy.Address;
 
             var doc = new HtmlToPdfDocument
             {
@@ -836,7 +783,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 },
                 Objects = {
                     new ObjectSettings {
-                        HtmlContent = sanitizedHtmlContent,
+                        HtmlContent = htmlContent,
                         WebSettings = {
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
@@ -845,7 +792,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                         },
                         LoadSettings = {
                             BlockLocalFileAccess = true,
-                            Proxy = NoProxy,
+                            Proxy = proxy,
                         },
                     }
                 }

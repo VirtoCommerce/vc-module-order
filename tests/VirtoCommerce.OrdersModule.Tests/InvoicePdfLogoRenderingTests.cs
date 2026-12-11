@@ -18,28 +18,20 @@ namespace VirtoCommerce.OrdersModule.Tests
 {
     public partial class InvoicePdfLogoRenderingTests
     {
-        // Exact pixel size of the shipped template's embedded logo. Anchored on dimensions rather than a
-        // generic "/Image" substring (which also matches unrelated keys like "/ImageMask") so a missing
-        // logo fails the test instead of passing by coincidence. wkhtmltopdf may place /Width and /Height
-        // on the same line or separate lines depending on stream formatting, hence the regex.
         [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
         private static partial Regex EmbeddedLogoImageObjectPattern();
 
         [Fact]
-        public async Task GeneratePdf_RegardlessOfAllowExternalResources_StillRendersEmbeddedLogo()
+        public async Task GeneratePdf_RegardlessOfAllowExternalResources_StillRendersEmbeddedLogoAndDeniesMetaRefreshBypass()
         {
-            // Arrange: goes through the real controller method so this fails if LoadImages is ever re-tied to the
-            // setting. Both cases share one converter and run in this fixed order (secure default first) rather
-            // than as separate [Theory] cases, because wkhtmltopdf caches the decoded data: image at the process
-            // level - as independent xUnit cases, the secure-default case could pass on a cache already warmed by
-            // the other case, regardless of which order xUnit happens to run them in.
+            // Arrange: a second real PdfTools() instance anywhere in the process crashes or hangs it, so all
+            // three real conversions below share one converter and run in this one test method.
             var converter = new BasicConverter(new PdfTools());
 
-            // Act / Assert: secure default (external resources blocked)
+            // Act / Assert
             await AssertEmbeddedLogoRenders(converter, allowExternalResources: false);
-
-            // Act / Assert: AllowExternalResources enabled
             await AssertEmbeddedLogoRenders(converter, allowExternalResources: true);
+            await AssertMetaRefreshRedirectIsDenied(converter);
         }
 
         private static async Task AssertEmbeddedLogoRenders(IConverter converter, bool allowExternalResources)
@@ -51,6 +43,20 @@ namespace VirtoCommerce.OrdersModule.Tests
             EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
                 "the embedded data: URI logo must render regardless of the AllowExternalResources setting, " +
                 "since it never touches the network");
+        }
+
+        private static async Task AssertMetaRefreshRedirectIsDenied(IConverter converter)
+        {
+            await using var server = RecordingHttpServer.Start();
+            var targetUrl = $"http://127.0.0.1:{server.Port}/evil";
+            var html = $"<!DOCTYPE html><html><body><meta http-equiv=\"refresh\" content=\"0;url={targetUrl}\"></body></html>";
+            var controller = CreateController(converter, CreateSettingsManager(allowExternalResources: false));
+
+            await controller.Generate(html);
+
+            server.WasHit.Should().BeFalse(
+                "a <meta http-equiv=\"refresh\"> redirect must be denied at the network layer too, the same as an <img> or any other reference - " +
+                "it is not enumerated by any tag/attribute allow-list, which is exactly why denying the request at the network layer is the fix");
         }
 
         private static ISettingsManager CreateSettingsManager(bool allowExternalResources)
