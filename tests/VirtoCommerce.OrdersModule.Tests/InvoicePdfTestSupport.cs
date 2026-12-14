@@ -116,11 +116,6 @@ internal static class InvoicePdfTestSupport
         }
     }
 
-    /// <summary>
-    /// A real TCP listener on loopback used to prove - with a real renderer, not a mocked IConverter - that a
-    /// reference the proxy should deny (e.g. an &lt;img&gt; pointed at this server's own loopback address)
-    /// never actually reaches it.
-    /// </summary>
     internal sealed class RecordingHttpServer : IAsyncDisposable
     {
         private readonly TcpListener _listener;

@@ -14,10 +14,7 @@ public class LocalFilteringProxyTests
     [Fact]
     public void BuildForwardableHead_RewritesConnectionHeaderAndDropsProxyConnection()
     {
-        // Arrange: a non-CONNECT request is forwarded once and only relayed origin-to-client afterward (see
-        // LocalFilteringProxy.HandleAsync), so without this rewrite a client that expects to reuse the
-        // connection for its next resource (Qt's HTTP/1.1 client, loading several resources from the same
-        // host) would just sit waiting on it. Rewriting to Connection: close tells both ends not to try.
+        // Arrange
         var requestText =
             "GET /logo.png HTTP/1.1\r\n" +
             "Host: example.com\r\n" +
@@ -43,9 +40,7 @@ public class LocalFilteringProxyTests
     [Fact]
     public void BuildForwardableHead_PreservesAlreadyBufferedBodyBytes()
     {
-        // Arrange: a client that sends its request body in the same TCP read as the headers has those body
-        // bytes land in the same buffer ReadRequestHeadAsync already consumed - rewriting the headers must not
-        // drop or corrupt them.
+        // Arrange
         var headerText = "POST /submit HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n";
         var bodyText = "field=value";
         var rawHead = Encoding.ASCII.GetBytes(headerText + bodyText);

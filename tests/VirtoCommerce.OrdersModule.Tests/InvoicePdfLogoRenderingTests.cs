@@ -23,13 +23,8 @@ public partial class InvoicePdfLogoRenderingTests
     [Fact]
     public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogoAndDeniesLoopbackImage()
     {
-        // Arrange: a second real PdfTools() instance anywhere in the process crashes or hangs it, and a
-        // second real Convert() call - even on the same shared instance - has proven to hang intermittently
-        // in CI too, so this is the ONLY real conversion in the whole test assembly. It stays deliberately
-        // simple: an earlier version also added a <meta http-equiv="refresh"> to the same document, which
-        // made the CI (Linux) renderer navigate away and drop the embedded logo entirely before capturing the
-        // page - a plain <img> reference carries no such risk, since a failed image load never navigates the
-        // page away, so it is safe to assert here with a real renderer instead of only a mocked IConverter.
+        // Arrange: the only real Convert() call in the suite - a second one (even on a new PdfTools()
+        // instance) has proven to hang/crash intermittently in CI; do not add another.
         var converter = new BasicConverter(new PdfTools());
         await using var server = RecordingHttpServer.Start();
         var html = RenderInvoiceHtml().Replace(
