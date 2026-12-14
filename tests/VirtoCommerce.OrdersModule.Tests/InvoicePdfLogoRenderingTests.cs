@@ -20,10 +20,12 @@ public partial class InvoicePdfLogoRenderingTests
     [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
     private static partial Regex EmbeddedLogoImageObjectPattern();
 
-    // Known gap: the default (AllowExternalResources=false, LocalDenyProxy) and the positive "a public
-    // address is actually allowed through" paths are proven only via LocalDenyProxyTests/LocalFilteringProxyTests
-    // at the proxy level, not through this real renderer - a second real Convert() call (even on a new
-    // PdfTools() instance) has proven to hang/crash intermittently in CI, and this is the only one in the suite.
+    private const int SecretImageWidth = 137;
+    private const int SecretImageHeight = 59;
+
+    private static bool ContainsImageObjectWithDimensions(string pdfText, int width, int height) =>
+        Regex.IsMatch(pdfText, $@"/Width\s+{width}\s*\r?\n?\s*/Height\s+{height}", RegexOptions.Singleline);
+
     [Fact]
     public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogoDeniesLoopbackImageAndLocalFile()
     {
@@ -32,15 +34,14 @@ public partial class InvoicePdfLogoRenderingTests
         var converter = new BasicConverter(new PdfTools());
         await using var server = RecordingHttpServer.Start();
         var secretFilePath = Path.GetTempFileName();
-        const string secretFileContent = "VCST-7114-local-file-must-not-leak-into-pdf";
-        await File.WriteAllTextAsync(secretFilePath, secretFileContent, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(secretFilePath, CreateMinimalPng(SecretImageWidth, SecretImageHeight), TestContext.Current.CancellationToken);
         try
         {
             var secretFileUri = new System.Uri(secretFilePath).AbsoluteUri;
             var html = RenderInvoiceHtml().Replace(
                 "</body>",
                 $"<img src=\"http://127.0.0.1:{server.Port}/evil\">" +
-                $"<iframe src=\"{secretFileUri}\"></iframe></body>");
+                $"<img src=\"{secretFileUri}\"></body>");
             var controller = CreateController(converter, CreateSettingsManager(allowExternalResources: true));
 
             // Act
@@ -54,9 +55,11 @@ public partial class InvoicePdfLogoRenderingTests
             server.WasHit.Should().BeFalse(
                 "a loopback target must stay denied by the real wkhtmltopdf renderer's own network layer even when " +
                 "AllowExternalResources is on, proving LoadSettings.Proxy is actually honored end to end and not just set");
-            pdfText.Should().NotContain(secretFileContent,
-                "a local file must stay unreachable through the real renderer's own BlockLocalFileAccess setting, " +
-                "regardless of AllowExternalResources");
+            ContainsImageObjectWithDimensions(pdfText, SecretImageWidth, SecretImageHeight).Should().BeFalse(
+                "a local file's image must stay unreachable through the real renderer's own BlockLocalFileAccess " +
+                "setting, regardless of AllowExternalResources - checked by its distinctive dimensions, since the PDF's " +
+                "compressed content streams and glyph-indexed text can hide a plain-text sentinel even when the file " +
+                "really was read");
         }
         finally
         {

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -34,6 +35,89 @@ internal static class InvoicePdfTestSupport
             testProjectDirectory,
             "..", "..",
             "src", "VirtoCommerce.OrdersModule.Web", "NotificationTemplates", "InvoiceEmailNotification_body.html"));
+    }
+
+    private static readonly byte[] _pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private const int IhdrDataLength = 13;
+    private const int WidthOffset = 0;
+    private const int HeightOffset = 4;
+    private const int BitDepthOffset = 8;
+    private const int ColorTypeOffset = 9;
+    private const byte GrayscaleBitDepth = 8;
+    private const byte GrayscaleColorType = 0;
+    private const int FilterByteCountPerScanline = 1;
+    private const int FieldSizeBytes = 4;
+    private const uint Crc32InitialValue = 0xFFFFFFFFu;
+    private const uint Crc32Polynomial = 0xEDB88320u;
+    private const int BitsPerByte = 8;
+
+    public static byte[] CreateMinimalPng(int width, int height)
+    {
+        using var stream = new MemoryStream();
+        stream.Write(_pngSignature);
+
+        var ihdr = new byte[IhdrDataLength];
+        WriteBigEndian(ihdr, WidthOffset, width);
+        WriteBigEndian(ihdr, HeightOffset, height);
+        ihdr[BitDepthOffset] = GrayscaleBitDepth;
+        ihdr[ColorTypeOffset] = GrayscaleColorType;
+        WriteChunk(stream, "IHDR", ihdr);
+
+        var raw = new byte[height * (width + FilterByteCountPerScanline)];
+        using (var compressed = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                zlib.Write(raw);
+            }
+
+            WriteChunk(stream, "IDAT", compressed.ToArray());
+        }
+
+        WriteChunk(stream, "IEND", []);
+        return stream.ToArray();
+    }
+
+    private static void WriteChunk(Stream stream, string type, byte[] data)
+    {
+        var length = new byte[FieldSizeBytes];
+        WriteBigEndian(length, 0, data.Length);
+        stream.Write(length);
+
+        var typeBytes = Encoding.ASCII.GetBytes(type);
+        stream.Write(typeBytes);
+        stream.Write(data);
+
+        var crcInput = new byte[typeBytes.Length + data.Length];
+        typeBytes.CopyTo(crcInput, 0);
+        data.CopyTo(crcInput, typeBytes.Length);
+
+        var crcBytes = new byte[FieldSizeBytes];
+        WriteBigEndian(crcBytes, 0, unchecked((int)Crc32(crcInput)));
+        stream.Write(crcBytes);
+    }
+
+    private static void WriteBigEndian(byte[] buffer, int offset, int value)
+    {
+        buffer[offset] = (byte)(value >> 24);
+        buffer[offset + 1] = (byte)(value >> 16);
+        buffer[offset + 2] = (byte)(value >> 8);
+        buffer[offset + 3] = (byte)value;
+    }
+
+    private static uint Crc32(byte[] data)
+    {
+        var crc = Crc32InitialValue;
+        foreach (var b in data)
+        {
+            crc ^= b;
+            for (var i = 0; i < BitsPerByte; i++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ Crc32Polynomial : crc >> 1;
+            }
+        }
+
+        return crc ^ Crc32InitialValue;
     }
 
     public static TestableOrderModuleController CreateController(IConverter converter, ISettingsManager settingsManager, HtmlToPdfOptions htmlToPdfOptions = null)
