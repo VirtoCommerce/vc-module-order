@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -117,14 +118,15 @@ internal static class LocalFilteringProxy
                 }
                 else
                 {
-                    await upstreamStream.WriteAsync(head.RawHead);
+                    await upstreamStream.WriteAsync(head.ForwardHead);
                     await upstreamStream.FlushAsync();
                 }
 
                 // Only a CONNECT tunnel relays client-to-upstream bytes at all: a plain (non-CONNECT) request
-                // is forwarded once as head.RawHead above, and relaying no further client bytes afterward means
-                // a client that keeps the connection alive can never slip a second request - potentially aimed
-                // at a different Host - past the one-time Host check this proxy already did.
+                // is forwarded once as head.ForwardHead above (already rewritten there to say Connection: close),
+                // and relaying no further client bytes afterward means a client that ignores that and tries to
+                // reuse the connection anyway can never slip a second request - potentially aimed at a different
+                // Host - past the one-time Host check this proxy already did.
                 using var idleTimeout = new IdleRelayTimeout(RelayTimeout);
                 var relayTasks = head.IsConnect
                     ? new[] { RelayAsync(clientStream, upstreamStream, idleTimeout), RelayAsync(upstreamStream, clientStream, idleTimeout) }
@@ -277,7 +279,47 @@ internal static class LocalFilteringProxy
             return null;
         }
 
-        return new ProxyRequestHead(uri.Host, uri.Port, isConnect: false, rawHead);
+        var forwardHead = BuildForwardableHead(rawHead, terminatorIndex + 4, lines);
+        return new ProxyRequestHead(uri.Host, uri.Port, isConnect: false, forwardHead);
+    }
+
+    /// <summary>
+    /// A non-CONNECT request is forwarded once and then only relayed origin-to-client (see HandleAsync), so a
+    /// kept-alive connection can never carry a second request past the one-time Host check - but without this,
+    /// a client that itself expects to reuse the connection (Qt's HTTP/1.1 client, loading several resources
+    /// from the same host) would just sit waiting on it instead, since nothing here ever reads the next request
+    /// it sends. Rewriting the forwarded request to say `Connection: close` tells both ends not to try: the
+    /// origin closes once it has answered, and the client opens a fresh connection - with its own Host check -
+    /// for the next resource instead of reusing this one.
+    /// </summary>
+    internal static byte[] BuildForwardableHead(byte[] rawHead, int headerEndIndex, string[] lines)
+    {
+        var forwardLines = new List<string>(lines.Length + 1) { lines[0] };
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.StartsWith("Connection:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Proxy-Connection:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            forwardLines.Add(line);
+        }
+
+        forwardLines.Add("Connection: close");
+
+        var headerBytes = Encoding.ASCII.GetBytes(string.Join("\r\n", forwardLines) + "\r\n\r\n");
+        var bodyLength = rawHead.Length - headerEndIndex;
+        if (bodyLength <= 0)
+        {
+            return headerBytes;
+        }
+
+        var result = new byte[headerBytes.Length + bodyLength];
+        Buffer.BlockCopy(headerBytes, 0, result, 0, headerBytes.Length);
+        Buffer.BlockCopy(rawHead, headerEndIndex, result, headerBytes.Length, bodyLength);
+        return result;
     }
 
     /// <summary>
@@ -445,6 +487,6 @@ internal static class LocalFilteringProxy
         public string Host { get; } = host;
         public int Port { get; } = port;
         public bool IsConnect { get; } = isConnect;
-        public byte[] RawHead { get; } = rawHead;
+        public byte[] ForwardHead { get; } = rawHead;
     }
 }

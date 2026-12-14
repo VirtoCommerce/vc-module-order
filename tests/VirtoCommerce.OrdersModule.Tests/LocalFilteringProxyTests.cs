@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using FluentAssertions;
 using VirtoCommerce.OrdersModule.Web.Pdf;
@@ -10,6 +11,53 @@ namespace VirtoCommerce.OrdersModule.Tests;
 
 public class LocalFilteringProxyTests
 {
+    [Fact]
+    public void BuildForwardableHead_RewritesConnectionHeaderAndDropsProxyConnection()
+    {
+        // Arrange: a non-CONNECT request is forwarded once and only relayed origin-to-client afterward (see
+        // LocalFilteringProxy.HandleAsync), so without this rewrite a client that expects to reuse the
+        // connection for its next resource (Qt's HTTP/1.1 client, loading several resources from the same
+        // host) would just sit waiting on it. Rewriting to Connection: close tells both ends not to try.
+        var requestText =
+            "GET /logo.png HTTP/1.1\r\n" +
+            "Host: example.com\r\n" +
+            "Connection: keep-alive\r\n" +
+            "Proxy-Connection: keep-alive\r\n" +
+            "Accept: image/png\r\n" +
+            "\r\n";
+        var rawHead = Encoding.ASCII.GetBytes(requestText);
+        var lines = requestText.Split("\r\n", System.StringSplitOptions.RemoveEmptyEntries);
+
+        // Act
+        var forwardHead = LocalFilteringProxy.BuildForwardableHead(rawHead, rawHead.Length, lines);
+
+        // Assert
+        var forwardText = Encoding.ASCII.GetString(forwardHead);
+        forwardText.Should().Contain("Connection: close", "the origin must close once it has answered, instead of waiting to be reused");
+        forwardText.Should().NotContain("Proxy-Connection", "a stale Proxy-Connection header must not survive into the forwarded request");
+        Regex.Matches(forwardText, "(?im)^Connection:").Count.Should().Be(1, "the original Connection header must be replaced, not duplicated");
+        forwardText.Should().StartWith("GET /logo.png HTTP/1.1\r\n", "the request line itself must be forwarded unchanged");
+        forwardText.Should().Contain("Host: example.com\r\n", "unrelated headers must be forwarded unchanged");
+    }
+
+    [Fact]
+    public void BuildForwardableHead_PreservesAlreadyBufferedBodyBytes()
+    {
+        // Arrange: a client that sends its request body in the same TCP read as the headers has those body
+        // bytes land in the same buffer ReadRequestHeadAsync already consumed - rewriting the headers must not
+        // drop or corrupt them.
+        var headerText = "POST /submit HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n";
+        var bodyText = "field=value";
+        var rawHead = Encoding.ASCII.GetBytes(headerText + bodyText);
+        var lines = headerText.Split("\r\n", System.StringSplitOptions.RemoveEmptyEntries);
+
+        // Act
+        var forwardHead = LocalFilteringProxy.BuildForwardableHead(rawHead, Encoding.ASCII.GetByteCount(headerText), lines);
+
+        // Assert
+        Encoding.ASCII.GetString(forwardHead).Should().EndWith(bodyText, "body bytes already read alongside the headers must still reach the origin");
+    }
+
     [Fact]
     public async Task Connect_ToLoopbackTarget_IsDeniedWith403()
     {
