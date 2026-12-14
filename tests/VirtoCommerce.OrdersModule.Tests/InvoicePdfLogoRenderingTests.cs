@@ -21,34 +21,28 @@ public partial class InvoicePdfLogoRenderingTests
     private static partial Regex EmbeddedLogoImageObjectPattern();
 
     [Fact]
-    public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogoAndDeniesLoopbackBypass()
+    public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogo()
     {
         // Arrange: a second real PdfTools() instance anywhere in the process crashes or hangs it, and a
         // second real Convert() call - even on the same shared instance - has proven to hang intermittently
-        // in CI too, so this is the ONLY real conversion in the whole test assembly. It covers both
-        // properties (embedded content still renders; a network-based bypass is still denied) in one
-        // document, using AllowExternalResources=true since that is the more permissive, higher-risk path -
-        // the AllowExternalResources=false path is covered by the deny-everything proxy's own fast test.
+        // in CI too, so this is the ONLY real conversion in the whole test assembly, and it stays as simple
+        // as possible: adding a <meta http-equiv="refresh"> to the same document made the CI (Linux) renderer
+        // navigate away and drop the embedded logo entirely before capturing the page, even though the
+        // refresh target itself was correctly denied - that network-layer denial is proven instead, without
+        // a real renderer, by LocalFilteringProxyTests' wire-level test plus InvoicePdfGenerationTests'
+        // mock-converter assertion that GeneratePdf wires the filtering proxy in when external resources
+        // are allowed.
         var converter = new BasicConverter(new PdfTools());
-        await using var server = RecordingHttpServer.Start();
-        var targetUrl = $"http://127.0.0.1:{server.Port}/evil";
-        var html = RenderInvoiceHtml().Replace(
-            "</body>",
-            $"<meta http-equiv=\"refresh\" content=\"0;url={targetUrl}\"></body>");
         var controller = CreateController(converter, CreateSettingsManager(allowExternalResources: true));
 
         // Act
-        var pdfBytes = await controller.Generate(html);
+        var pdfBytes = await controller.Generate(RenderInvoiceHtml());
 
         // Assert
         var pdfText = Encoding.Latin1.GetString(pdfBytes);
         EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
             "the embedded data: URI logo must render even when AllowExternalResources is on, " +
             "since it never touches the network");
-        server.WasHit.Should().BeFalse(
-            "a <meta http-equiv=\"refresh\"> redirect must be denied at the network layer too, the same as an <img> or any other reference - " +
-            "it is not enumerated by any tag/attribute allow-list, which is exactly why denying the request at the network layer is the fix; " +
-            "a loopback target must stay denied even when external resources are allowed");
     }
 
     private static ISettingsManager CreateSettingsManager(bool allowExternalResources)
