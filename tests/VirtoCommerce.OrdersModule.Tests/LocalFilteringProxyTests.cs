@@ -100,6 +100,29 @@ public partial class LocalFilteringProxyTests
             "the IPv6 unspecified address must be denied the same as a loopback target, since connecting to it reaches loopback on a typical Linux deployment");
     }
 
+    [Fact]
+    public async Task Connect_ToTargetWithOutOfRangePort_IsDeniedWith400()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var addressParts = LocalFilteringProxy.Address.Split(':');
+        using var client = new TcpClient();
+        await client.ConnectAsync(addressParts[0], int.Parse(addressParts[1]), cancellationToken);
+        var stream = client.GetStream();
+        var request = Encoding.ASCII.GetBytes("CONNECT example.com:99999 HTTP/1.1\r\nHost: example.com:99999\r\n\r\n");
+
+        // Act
+        await stream.WriteAsync(request, cancellationToken);
+        var buffer = new byte[256];
+        var read = await stream.ReadAsync(buffer, cancellationToken);
+        var response = Encoding.ASCII.GetString(buffer, 0, read);
+
+        // Assert
+        response.Should().StartWith("HTTP/1.1 400 Bad Request",
+            "a port outside 0-65535 must be rejected as malformed instead of reaching TcpClient.ConnectAsync, " +
+            "which throws ArgumentOutOfRangeException for it");
+    }
+
     [Theory]
     [InlineData("127.0.0.1")] // loopback
     [InlineData("169.254.169.254")] // link-local / cloud instance-metadata endpoint
@@ -123,6 +146,8 @@ public partial class LocalFilteringProxyTests
     [InlineData("64:ff9b:1::a9fe:a9fe")] // NAT64 local-use (RFC 8215) - also wraps an IPv4 address
     [InlineData("2001:0:a9fe:a9fe::1")] // Teredo - tunnels an obfuscated IPv4 address through NAT traversal
     [InlineData("192.88.99.1")] // 6to4 relay anycast (RFC 3068)
+    [InlineData("::169.254.169.254")] // IPv4-compatible (deprecated) - wraps an IPv4 address, here cloud metadata
+    [InlineData("::ffff:0:169.254.169.254")] // IPv4-translated - wraps an IPv4 address, here cloud metadata
     public void IsBlockedAddress_ForInternalOrMetadataAddress_ReturnsTrue(string address)
     {
         // Arrange

@@ -792,6 +792,11 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return await conversionTask;
         }
 
+        /// <remarks>
+        /// <see cref="GeneratePdf"/> re-applies <c>EnableJavascript = false</c>, <c>BlockLocalFileAccess = true</c>
+        /// and the network-gating <c>Proxy</c> unconditionally after calling this, so an override can change layout
+        /// settings but cannot use this method to re-enable JavaScript, local file access or unrestricted network access.
+        /// </remarks>
         protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
         {
             return new HtmlToPdfDocument

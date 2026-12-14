@@ -265,7 +265,7 @@ internal static class LocalFilteringProxy
             return new ProxyRequestHead(connectHost, connectPort, isConnect: true, rawHead);
         }
 
-        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) || !IsValidPort(uri.Port))
         {
             return null;
         }
@@ -321,7 +321,7 @@ internal static class LocalFilteringProxy
             }
 
             host = target[..(closingBracketIndex + 1)];
-            return int.TryParse(target.AsSpan(portIndex), out port);
+            return int.TryParse(target.AsSpan(portIndex), out port) && IsValidPort(port);
         }
 
         var lastColonIndex = target.LastIndexOf(':');
@@ -331,8 +331,10 @@ internal static class LocalFilteringProxy
         }
 
         host = target[..lastColonIndex];
-        return int.TryParse(target.AsSpan(lastColonIndex + 1), out port);
+        return int.TryParse(target.AsSpan(lastColonIndex + 1), out port) && IsValidPort(port);
     }
+
+    private static bool IsValidPort(int port) => port is >= IPEndPoint.MinPort and <= IPEndPoint.MaxPort;
 
     private static int IndexOfHeaderTerminator(MemoryStream buffer)
     {
@@ -409,6 +411,14 @@ internal static class LocalFilteringProxy
     private const byte TeredoThirdByte = 0x00;
     private const byte TeredoFourthByte = 0x00;
 
+    // ::a.b.c.d/96 (IPv4-compatible, deprecated by RFC 4291 - also wraps an IPv4 address).
+    private const int Ipv4CompatiblePrefixLength = 12;
+    private static readonly byte[] _ipv4CompatiblePrefix = new byte[Ipv4CompatiblePrefixLength];
+
+    // ::ffff:0:a.b.c.d/96 (IPv4-translated, RFC 2765/8215 - also wraps an IPv4 address).
+    private const int Ipv4TranslatedPrefixLength = 12;
+    private static readonly byte[] _ipv4TranslatedPrefix = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00];
+
     internal static bool IsBlockedAddress(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6)
@@ -475,6 +485,8 @@ internal static class LocalFilteringProxy
         IsNat64,
         IsNat64LocalUse,
         IsTeredo,
+        IsIPv4Compatible,
+        IsIPv4Translated,
     ];
 
     private static bool IsBlockedIPv6Address(IPAddress address)
@@ -501,6 +513,12 @@ internal static class LocalFilteringProxy
 
     private static bool IsTeredo(byte[] bytes) =>
         bytes[0] == TeredoFirstByte && bytes[1] == TeredoSecondByte && bytes[2] == TeredoThirdByte && bytes[3] == TeredoFourthByte;
+
+    private static bool IsIPv4Compatible(byte[] bytes) =>
+        new ReadOnlySpan<byte>(bytes, 0, Ipv4CompatiblePrefixLength).SequenceEqual(_ipv4CompatiblePrefix);
+
+    private static bool IsIPv4Translated(byte[] bytes) =>
+        new ReadOnlySpan<byte>(bytes, 0, Ipv4TranslatedPrefixLength).SequenceEqual(_ipv4TranslatedPrefix);
 
     private sealed class ProxyRequestHead(string host, int port, bool isConnect, byte[] rawHead)
     {
