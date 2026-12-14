@@ -766,7 +766,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        protected async Task<byte[]> GeneratePdf(string htmlContent)
+        internal async Task<byte[]> GeneratePdf(string htmlContent)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
             var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;

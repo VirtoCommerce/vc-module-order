@@ -32,6 +32,28 @@ public class LocalFilteringProxyTests
             "a loopback target must be denied even when AllowExternalResources is on, the same as any other blocked address");
     }
 
+    [Fact]
+    public async Task Connect_ToUnspecifiedIPv6Target_IsDeniedWith403()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var addressParts = LocalFilteringProxy.Address.Split(':');
+        using var client = new TcpClient();
+        await client.ConnectAsync(addressParts[0], int.Parse(addressParts[1]), cancellationToken);
+        var stream = client.GetStream();
+        var request = Encoding.ASCII.GetBytes("CONNECT [::]:9999 HTTP/1.1\r\nHost: [::]:9999\r\n\r\n");
+
+        // Act
+        await stream.WriteAsync(request, cancellationToken);
+        var buffer = new byte[256];
+        var read = await stream.ReadAsync(buffer, cancellationToken);
+        var response = Encoding.ASCII.GetString(buffer, 0, read);
+
+        // Assert
+        response.Should().StartWith("HTTP/1.1 403 Forbidden",
+            "the IPv6 unspecified address must be denied the same as a loopback target, since connecting to it reaches loopback on a typical Linux deployment");
+    }
+
     [Theory]
     [InlineData("127.0.0.1")] // loopback
     [InlineData("169.254.169.254")] // link-local / cloud instance-metadata endpoint
@@ -43,9 +65,15 @@ public class LocalFilteringProxyTests
     [InlineData("100.64.0.1")] // carrier-grade NAT
     [InlineData("0.0.0.0")]
     [InlineData("224.0.0.1")] // multicast
+    [InlineData("192.0.0.1")] // IETF protocol assignments (RFC 6890)
+    [InlineData("192.0.2.1")] // TEST-NET-1
+    [InlineData("198.18.0.1")] // benchmarking
     [InlineData("::1")] // IPv6 loopback
+    [InlineData("::")] // IPv6 unspecified - on Linux, connecting to this reaches loopback the same as ::1
     [InlineData("fe80::1")] // IPv6 link-local
     [InlineData("fc00::1")] // IPv6 unique local
+    [InlineData("2002:c0a8:1::1")] // 6to4 - wraps an IPv4 address (here 192.168.1.1), which may itself be internal
+    [InlineData("64:ff9b::a9fe:a9fe")] // NAT64 - wraps an IPv4 address (here 169.254.169.254, cloud metadata)
     public void IsBlockedAddress_ForInternalOrMetadataAddress_ReturnsTrue(string address)
     {
         // Arrange

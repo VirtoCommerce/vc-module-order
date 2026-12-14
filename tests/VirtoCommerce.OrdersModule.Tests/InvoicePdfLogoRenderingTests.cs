@@ -21,28 +21,33 @@ public partial class InvoicePdfLogoRenderingTests
     private static partial Regex EmbeddedLogoImageObjectPattern();
 
     [Fact]
-    public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogo()
+    public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogoAndDeniesLoopbackImage()
     {
         // Arrange: a second real PdfTools() instance anywhere in the process crashes or hangs it, and a
         // second real Convert() call - even on the same shared instance - has proven to hang intermittently
-        // in CI too, so this is the ONLY real conversion in the whole test assembly, and it stays as simple
-        // as possible: adding a <meta http-equiv="refresh"> to the same document made the CI (Linux) renderer
-        // navigate away and drop the embedded logo entirely before capturing the page, even though the
-        // refresh target itself was correctly denied - that network-layer denial is proven instead, without
-        // a real renderer, by LocalFilteringProxyTests' wire-level test plus InvoicePdfGenerationTests'
-        // mock-converter assertion that GeneratePdf wires the filtering proxy in when external resources
-        // are allowed.
+        // in CI too, so this is the ONLY real conversion in the whole test assembly. It stays deliberately
+        // simple: an earlier version also added a <meta http-equiv="refresh"> to the same document, which
+        // made the CI (Linux) renderer navigate away and drop the embedded logo entirely before capturing the
+        // page - a plain <img> reference carries no such risk, since a failed image load never navigates the
+        // page away, so it is safe to assert here with a real renderer instead of only a mocked IConverter.
         var converter = new BasicConverter(new PdfTools());
+        await using var server = RecordingHttpServer.Start();
+        var html = RenderInvoiceHtml().Replace(
+            "</body>",
+            $"<img src=\"http://127.0.0.1:{server.Port}/evil\"></body>");
         var controller = CreateController(converter, CreateSettingsManager(allowExternalResources: true));
 
         // Act
-        var pdfBytes = await controller.Generate(RenderInvoiceHtml());
+        var pdfBytes = await controller.Generate(html);
 
         // Assert
         var pdfText = Encoding.Latin1.GetString(pdfBytes);
         EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
             "the embedded data: URI logo must render even when AllowExternalResources is on, " +
             "since it never touches the network");
+        server.WasHit.Should().BeFalse(
+            "a loopback target must stay denied by the real wkhtmltopdf renderer's own network layer even when " +
+            "AllowExternalResources is on, proving LoadSettings.Proxy is actually honored end to end and not just set");
     }
 
     private static ISettingsManager CreateSettingsManager(bool allowExternalResources)

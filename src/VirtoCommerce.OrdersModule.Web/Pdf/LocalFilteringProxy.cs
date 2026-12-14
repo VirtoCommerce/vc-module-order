@@ -11,6 +11,9 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 internal static class LocalFilteringProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);
+    // An idle timeout, not an absolute one: it resets on every byte relayed, so a large resource that is
+    // actively (if slowly) transferring is never cut off mid-transfer - only a relay with no activity at all
+    // for this long is torn down.
     private static readonly TimeSpan RelayTimeout = TimeSpan.FromSeconds(20);
     private const int MaxRequestHeadBytes = 16 * 1024;
 
@@ -118,10 +121,16 @@ internal static class LocalFilteringProxy
                     await upstreamStream.FlushAsync();
                 }
 
-                using var relayCts = new CancellationTokenSource(RelayTimeout);
-                var clientToUpstream = RelayAsync(clientStream, upstreamStream, relayCts.Token);
-                var upstreamToClient = RelayAsync(upstreamStream, clientStream, relayCts.Token);
-                await Task.WhenAny(clientToUpstream, upstreamToClient);
+                // Only a CONNECT tunnel relays client-to-upstream bytes at all: a plain (non-CONNECT) request
+                // is forwarded once as head.RawHead above, and relaying no further client bytes afterward means
+                // a client that keeps the connection alive can never slip a second request - potentially aimed
+                // at a different Host - past the one-time Host check this proxy already did.
+                using var idleTimeout = new IdleRelayTimeout(RelayTimeout);
+                var relayTasks = head.IsConnect
+                    ? new[] { RelayAsync(clientStream, upstreamStream, idleTimeout), RelayAsync(upstreamStream, clientStream, idleTimeout) }
+                    : new[] { RelayAsync(upstreamStream, clientStream, idleTimeout) };
+                await Task.WhenAny(relayTasks);
+                idleTimeout.Stop();
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
             {
@@ -143,15 +152,74 @@ internal static class LocalFilteringProxy
         }
     }
 
-    private static async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationToken token)
+    private static async Task RelayAsync(NetworkStream from, NetworkStream to, IdleRelayTimeout idleTimeout)
     {
+        var buffer = new byte[81920];
         try
         {
-            await from.CopyToAsync(to, token);
+            int read;
+            while ((read = await from.ReadAsync(buffer, idleTimeout.Token)) > 0)
+            {
+                await to.WriteAsync(buffer.AsMemory(0, read), idleTimeout.Token);
+                idleTimeout.NoteActivity();
+            }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
         {
-            // The other direction's relay (or the timeout) already ended the connection.
+            // The other direction's relay (or the idle timeout) already ended the connection.
+        }
+    }
+
+    /// <summary>
+    /// Cancels its token once its configured idle window has passed with no call to
+    /// <see cref="NoteActivity"/> - an idle timeout rather than an absolute one, so an actively (if slowly)
+    /// transferring relay is never cut off mid-transfer.
+    /// </summary>
+    private sealed class IdleRelayTimeout : IDisposable
+    {
+        private readonly TimeSpan _idleTimeout;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _watchTask;
+        private long _lastActivityTicks = Environment.TickCount64;
+
+        public IdleRelayTimeout(TimeSpan idleTimeout)
+        {
+            _idleTimeout = idleTimeout;
+            _watchTask = WatchAsync();
+        }
+
+        public CancellationToken Token => _cts.Token;
+
+        public void NoteActivity() => Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
+
+        /// <summary>Ends the watch promptly once the relay itself is done, instead of waiting out the idle window.</summary>
+        public void Stop() => _cts.Cancel();
+
+        private async Task WatchAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), _cts.Token);
+                    var idleFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks));
+                    if (idleFor >= _idleTimeout)
+                    {
+                        await _cts.CancelAsync();
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The relay finished (or was stopped) before the idle timeout fired.
+            }
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            _cts.Dispose();
         }
     }
 
@@ -196,13 +264,12 @@ internal static class LocalFilteringProxy
 
         if (string.Equals(method, "CONNECT", StringComparison.OrdinalIgnoreCase))
         {
-            var hostAndPort = target.Split(':');
-            if (hostAndPort.Length != 2 || !int.TryParse(hostAndPort[1], out var connectPort))
+            if (!TryParseConnectTarget(target, out var connectHost, out var connectPort))
             {
                 return null;
             }
 
-            return new ProxyRequestHead(hostAndPort[0], connectPort, isConnect: true, rawHead);
+            return new ProxyRequestHead(connectHost, connectPort, isConnect: true, rawHead);
         }
 
         if (!Uri.TryCreate(target, UriKind.Absolute, out var uri))
@@ -211,6 +278,37 @@ internal static class LocalFilteringProxy
         }
 
         return new ProxyRequestHead(uri.Host, uri.Port, isConnect: false, rawHead);
+    }
+
+    /// <summary>
+    /// Parses a CONNECT authority-form target ("host:port"), including the bracketed IPv6 literal form
+    /// ("[::1]:443") - a plain `Split(':')` breaks on the extra colons an IPv6 address contains.
+    /// </summary>
+    private static bool TryParseConnectTarget(string target, out string host, out int port)
+    {
+        host = null;
+        port = 0;
+
+        if (target.StartsWith('['))
+        {
+            var closingBracketIndex = target.IndexOf(']');
+            if (closingBracketIndex < 0 || closingBracketIndex + 2 >= target.Length || target[closingBracketIndex + 1] != ':')
+            {
+                return false;
+            }
+
+            host = target[..(closingBracketIndex + 1)];
+            return int.TryParse(target.AsSpan(closingBracketIndex + 2), out port);
+        }
+
+        var lastColonIndex = target.LastIndexOf(':');
+        if (lastColonIndex < 0)
+        {
+            return false;
+        }
+
+        host = target[..lastColonIndex];
+        return int.TryParse(target.AsSpan(lastColonIndex + 1), out port);
     }
 
     private static int IndexOfHeaderTerminator(MemoryStream buffer)
@@ -254,11 +352,25 @@ internal static class LocalFilteringProxy
     private const byte ClassBPrivateSecondOctetMax = 31;
     private const byte ClassCPrivateFirstOctet = 192; // 192.168.0.0/16
     private const byte ClassCPrivateSecondOctet = 168;
+    private const byte ClassCReservedSecondOctet = 0; // 192.0.0.0/24 and 192.0.2.0/24 share this second octet
+    private const byte IetfProtocolAssignmentsThirdOctet = 0; // 192.0.0.0/24 (RFC 6890)
+    private const byte TestNet1ThirdOctet = 2; // 192.0.2.0/24 (TEST-NET-1)
+    private const byte BenchmarkingFirstOctet = 198; // 198.18.0.0/15 (benchmarking)
+    private const byte BenchmarkingSecondOctetMin = 18;
+    private const byte BenchmarkingSecondOctetMax = 19;
     private const byte MulticastAndReservedFirstOctetMin = 224;
 
     // fc00::/7 (IPv6 unique local) boundaries.
     private const byte UniqueLocalMask = 0xfe;
     private const byte UniqueLocalPrefix = 0xfc;
+
+    // 2002::/16 (6to4 - wraps an IPv4 address, which may itself be internal).
+    private const byte SixToFourFirstByte = 0x20;
+    private const byte SixToFourSecondByte = 0x02;
+
+    // 64:ff9b::/96 (NAT64 well-known prefix - also wraps an IPv4 address).
+    private const int Nat64PrefixLength = 12;
+    private static readonly byte[] _nat64Prefix = [0x00, 0x64, 0xff, 0x9b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
     /// <summary>
     /// True for an address an invoice template must never be allowed to reach even when external resources
@@ -295,7 +407,13 @@ internal static class LocalFilteringProxy
             CarrierGradeNatFirstOctet => bytes[1] is >= CarrierGradeNatSecondOctetMin and <= CarrierGradeNatSecondOctetMax,
             LinkLocalFirstOctet => bytes[1] == LinkLocalSecondOctet,
             ClassBPrivateFirstOctet => bytes[1] is >= ClassBPrivateSecondOctetMin and <= ClassBPrivateSecondOctetMax,
-            ClassCPrivateFirstOctet => bytes[1] == ClassCPrivateSecondOctet,
+            ClassCPrivateFirstOctet => bytes[1] switch
+            {
+                ClassCPrivateSecondOctet => true,
+                ClassCReservedSecondOctet => bytes[2] is IetfProtocolAssignmentsThirdOctet or TestNet1ThirdOctet,
+                _ => false,
+            },
+            BenchmarkingFirstOctet => bytes[1] is >= BenchmarkingSecondOctetMin and <= BenchmarkingSecondOctetMax,
             >= MulticastAndReservedFirstOctetMin => true,
             _ => false,
         };
@@ -303,13 +421,23 @@ internal static class LocalFilteringProxy
 
     private static bool IsBlockedIPv6Address(IPAddress address)
     {
-        if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
+        if (address.Equals(IPAddress.IPv6Any) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
         {
             return true;
         }
 
-        var firstByte = address.GetAddressBytes()[0];
-        return (firstByte & UniqueLocalMask) == UniqueLocalPrefix;
+        var bytes = address.GetAddressBytes();
+        if ((bytes[0] & UniqueLocalMask) == UniqueLocalPrefix)
+        {
+            return true;
+        }
+
+        if (bytes[0] == SixToFourFirstByte && bytes[1] == SixToFourSecondByte)
+        {
+            return true;
+        }
+
+        return new ReadOnlySpan<byte>(bytes, 0, Nat64PrefixLength).SequenceEqual(_nat64Prefix);
     }
 
     private sealed class ProxyRequestHead(string host, int port, bool isConnect, byte[] rawHead)
