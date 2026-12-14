@@ -198,7 +198,7 @@ internal static class LocalFilteringProxy
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
                 // The relay finished (or was stopped) before the idle timeout fired.
             }
