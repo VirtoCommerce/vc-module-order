@@ -13,7 +13,7 @@ internal static class LocalDenyProxy
     private static readonly byte[] _forbiddenResponse =
         Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 
-    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.PublicationOnly);
+    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static string Address => _address.Value;
 

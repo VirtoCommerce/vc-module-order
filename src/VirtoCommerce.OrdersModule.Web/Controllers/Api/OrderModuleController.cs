@@ -781,11 +781,14 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 
             var conversionTask = Task.Run(() => converter.Convert(doc));
             var timeout = htmlToPdfOptions.Value.ConversionTimeout;
-            if (await Task.WhenAny(conversionTask, Task.Delay(timeout)) != conversionTask)
+            using var timeoutCts = new CancellationTokenSource();
+            var completedTask = await Task.WhenAny(conversionTask, Task.Delay(timeout, timeoutCts.Token));
+            if (completedTask != conversionTask)
             {
                 throw new TimeoutException($"PDF generation did not complete within {timeout}.");
             }
 
+            await timeoutCts.CancelAsync();
             return await conversionTask;
         }
 

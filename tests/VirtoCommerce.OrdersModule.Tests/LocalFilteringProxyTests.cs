@@ -120,6 +120,9 @@ public partial class LocalFilteringProxyTests
     [InlineData("fc00::1")] // IPv6 unique local
     [InlineData("2002:c0a8:1::1")] // 6to4 - wraps an IPv4 address (here 192.168.1.1), which may itself be internal
     [InlineData("64:ff9b::a9fe:a9fe")] // NAT64 - wraps an IPv4 address (here 169.254.169.254, cloud metadata)
+    [InlineData("64:ff9b:1::a9fe:a9fe")] // NAT64 local-use (RFC 8215) - also wraps an IPv4 address
+    [InlineData("2001:0:a9fe:a9fe::1")] // Teredo - tunnels an obfuscated IPv4 address through NAT traversal
+    [InlineData("192.88.99.1")] // 6to4 relay anycast (RFC 3068)
     public void IsBlockedAddress_ForInternalOrMetadataAddress_ReturnsTrue(string address)
     {
         // Arrange

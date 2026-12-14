@@ -13,6 +13,7 @@ internal static class LocalFilteringProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RelayTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan MaxRelayDuration = TimeSpan.FromMinutes(2);
     private const int MaxRequestHeadBytes = 16 * 1024;
 
     private static readonly byte[] _badRequestResponse =
@@ -29,7 +30,7 @@ internal static class LocalFilteringProxy
 
     private static readonly byte[] _headerTerminator = "\r\n\r\n"u8.ToArray();
 
-    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.PublicationOnly);
+    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static string Address => _address.Value;
 
@@ -119,7 +120,7 @@ internal static class LocalFilteringProxy
                     await upstreamStream.FlushAsync();
                 }
 
-                using var idleTimeout = new IdleRelayTimeout(RelayTimeout);
+                using var idleTimeout = new IdleRelayTimeout(RelayTimeout, MaxRelayDuration);
                 var relayTasks = head.IsConnect
                     ? new[] { RelayAsync(clientStream, upstreamStream, idleTimeout), RelayAsync(upstreamStream, clientStream, idleTimeout) }
                     : new[] { RelayAsync(upstreamStream, clientStream, idleTimeout) };
@@ -167,12 +168,15 @@ internal static class LocalFilteringProxy
     private sealed class IdleRelayTimeout : IDisposable
     {
         private readonly TimeSpan _idleTimeout;
+        private readonly TimeSpan _maxDuration;
+        private readonly long _startTicks = Environment.TickCount64;
         private readonly CancellationTokenSource _cts = new();
         private long _lastActivityTicks = Environment.TickCount64;
 
-        public IdleRelayTimeout(TimeSpan idleTimeout)
+        public IdleRelayTimeout(TimeSpan idleTimeout, TimeSpan maxDuration)
         {
             _idleTimeout = idleTimeout;
+            _maxDuration = maxDuration;
             _ = WatchAsync();
         }
 
@@ -191,7 +195,8 @@ internal static class LocalFilteringProxy
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), _cts.Token);
                     var idleFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks));
-                    if (idleFor >= _idleTimeout)
+                    var runningFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - _startTicks);
+                    if (idleFor >= _idleTimeout || runningFor >= _maxDuration)
                     {
                         await _cts.CancelAsync();
                         return;
@@ -378,6 +383,9 @@ internal static class LocalFilteringProxy
     private const byte BenchmarkingSecondOctetMax = 19;
     private const byte MulticastAndReservedFirstOctetMin = 224;
     private const int ThirdOctetIndex = 2;
+    private const byte SixToFourRelayFirstOctet = 192; // 192.88.99.0/24 (6to4 relay anycast, RFC 3068)
+    private const byte SixToFourRelaySecondOctet = 88;
+    private const byte SixToFourRelayThirdOctet = 99;
 
     // fc00::/7 (IPv6 unique local) boundaries.
     private const byte UniqueLocalMask = 0xfe;
@@ -390,6 +398,16 @@ internal static class LocalFilteringProxy
     // 64:ff9b::/96 (NAT64 well-known prefix - also wraps an IPv4 address).
     private const int Nat64PrefixLength = 12;
     private static readonly byte[] _nat64Prefix = [0x00, 0x64, 0xff, 0x9b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+    // 64:ff9b:1::/48 (NAT64 local-use prefix, RFC 8215 - also wraps an IPv4 address).
+    private const int Nat64LocalUsePrefixLength = 6;
+    private static readonly byte[] _nat64LocalUsePrefix = [0x00, 0x64, 0xff, 0x9b, 0x00, 0x01];
+
+    // 2001::/32 (Teredo, RFC 4380 - tunnels an obfuscated IPv4 address through NAT traversal).
+    private const byte TeredoFirstByte = 0x20;
+    private const byte TeredoSecondByte = 0x01;
+    private const byte TeredoThirdByte = 0x00;
+    private const byte TeredoFourthByte = 0x00;
 
     internal static bool IsBlockedAddress(IPAddress address)
     {
@@ -420,6 +438,7 @@ internal static class LocalFilteringProxy
         IsClassBPrivate,
         IsClassCPrivateOrReserved,
         IsBenchmarking,
+        IsSixToFourRelayAnycast,
         bytes => bytes[0] >= MulticastAndReservedFirstOctetMin,
     ];
 
@@ -446,26 +465,42 @@ internal static class LocalFilteringProxy
     private static bool IsBenchmarking(byte[] bytes) =>
         bytes[0] == BenchmarkingFirstOctet && bytes[1] is >= BenchmarkingSecondOctetMin and <= BenchmarkingSecondOctetMax;
 
+    private static bool IsSixToFourRelayAnycast(byte[] bytes) =>
+        bytes[0] == SixToFourRelayFirstOctet && bytes[1] == SixToFourRelaySecondOctet && bytes[ThirdOctetIndex] == SixToFourRelayThirdOctet;
+
+    private static readonly Func<byte[], bool>[] _blockedIPv6BytePredicates =
+    [
+        IsUniqueLocal,
+        IsSixToFour,
+        IsNat64,
+        IsNat64LocalUse,
+        IsTeredo,
+    ];
+
     private static bool IsBlockedIPv6Address(IPAddress address)
     {
-        if (address.Equals(IPAddress.IPv6Any) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
+        if (IsBlockedIPv6SystemProperty(address))
         {
             return true;
         }
 
         var bytes = address.GetAddressBytes();
-        if ((bytes[0] & UniqueLocalMask) == UniqueLocalPrefix)
-        {
-            return true;
-        }
-
-        if (bytes[0] == SixToFourFirstByte && bytes[1] == SixToFourSecondByte)
-        {
-            return true;
-        }
-
-        return new ReadOnlySpan<byte>(bytes, 0, Nat64PrefixLength).SequenceEqual(_nat64Prefix);
+        return Array.Exists(_blockedIPv6BytePredicates, predicate => predicate(bytes));
     }
+
+    private static bool IsBlockedIPv6SystemProperty(IPAddress address) =>
+        address.Equals(IPAddress.IPv6Any) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast;
+
+    private static bool IsUniqueLocal(byte[] bytes) => (bytes[0] & UniqueLocalMask) == UniqueLocalPrefix;
+
+    private static bool IsSixToFour(byte[] bytes) => bytes[0] == SixToFourFirstByte && bytes[1] == SixToFourSecondByte;
+
+    private static bool IsNat64(byte[] bytes) => new ReadOnlySpan<byte>(bytes, 0, Nat64PrefixLength).SequenceEqual(_nat64Prefix);
+
+    private static bool IsNat64LocalUse(byte[] bytes) => new ReadOnlySpan<byte>(bytes, 0, Nat64LocalUsePrefixLength).SequenceEqual(_nat64LocalUsePrefix);
+
+    private static bool IsTeredo(byte[] bytes) =>
+        bytes[0] == TeredoFirstByte && bytes[1] == TeredoSecondByte && bytes[2] == TeredoThirdByte && bytes[3] == TeredoFourthByte;
 
     private sealed class ProxyRequestHead(string host, int port, bool isConnect, byte[] rawHead)
     {
