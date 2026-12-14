@@ -783,9 +783,6 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             var timeout = htmlToPdfOptions.Value.ConversionTimeout;
             if (await Task.WhenAny(conversionTask, Task.Delay(timeout)) != conversionTask)
             {
-                // converter is a process-wide SynchronizedConverter: this only stops the current request from
-                // waiting forever, it does not cancel the native call, which keeps holding the converter until
-                // it eventually returns - other PDF generation stays blocked behind it either way.
                 throw new TimeoutException($"PDF generation did not complete within {timeout}.");
             }
 
