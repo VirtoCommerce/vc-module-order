@@ -30,9 +30,26 @@ internal static class LocalFilteringProxy
 
     private static readonly byte[] _headerTerminator = "\r\n\r\n"u8.ToArray();
 
-    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static string _address;
+    private static readonly Lock _startLock = new();
 
-    public static string Address => _address.Value;
+    public static string Address
+    {
+        get
+        {
+            // Not a Lazy<T>: with a value factory, Lazy caches a failed StartListener() forever.
+            // A plain double-checked lock retries on the next call instead.
+            if (_address != null)
+            {
+                return _address;
+            }
+
+            lock (_startLock)
+            {
+                return _address ??= StartListener();
+            }
+        }
+    }
 
     private static string StartListener()
     {
@@ -54,17 +71,28 @@ internal static class LocalFilteringProxy
             {
                 client = await listener.AcceptTcpClientAsync();
             }
-            catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
+            catch (ObjectDisposedException)
             {
                 return;
+            }
+            catch (SocketException)
+            {
+                // Transient (e.g. EMFILE/ECONNABORTED) - the listener itself is still usable, so keep accepting.
+                continue;
             }
 
             _ = HandleAsync(client);
         }
     }
 
-    private static async Task HandleAsync(TcpClient client)
+    /// <summary>
+    /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
+    /// pass its own predicate to let the relay reach a local test upstream that the real denylist would reject.
+    /// </summary>
+    internal static async Task HandleAsync(TcpClient client, Func<IPAddress, bool> isBlockedAddress = null)
     {
+        isBlockedAddress ??= IsBlockedAddress;
+
         using (client)
         {
             try
@@ -87,7 +115,7 @@ internal static class LocalFilteringProxy
                 IPAddress targetAddress;
                 using (var resolveCts = new CancellationTokenSource(SetupStepTimeout))
                 {
-                    targetAddress = await ResolveAllowedAddressAsync(head.Host, resolveCts.Token);
+                    targetAddress = await ResolveAllowedAddressAsync(head.Host, isBlockedAddress, resolveCts.Token);
                 }
 
                 if (targetAddress == null)
@@ -342,7 +370,7 @@ internal static class LocalFilteringProxy
         return data.IndexOf(_headerTerminator);
     }
 
-    private static async Task<IPAddress> ResolveAllowedAddressAsync(string host, CancellationToken token)
+    private static async Task<IPAddress> ResolveAllowedAddressAsync(string host, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
     {
         IPAddress[] addresses;
         if (IPAddress.TryParse(host, out var literal))
@@ -361,7 +389,7 @@ internal static class LocalFilteringProxy
             }
         }
 
-        return Array.Find(addresses, address => !IsBlockedAddress(address));
+        return Array.Find(addresses, address => !isBlockedAddress(address));
     }
 
     // IPv4 range boundaries below, named after the octet(s) that identify each blocked range.
@@ -387,6 +415,9 @@ internal static class LocalFilteringProxy
     private const byte SixToFourRelayFirstOctet = 192; // 192.88.99.0/24 (6to4 relay anycast, RFC 3068)
     private const byte SixToFourRelaySecondOctet = 88;
     private const byte SixToFourRelayThirdOctet = 99;
+
+    // 168.63.129.16/32 (Azure host platform endpoint - WireServer/HostGAPlugin, a known SSRF target on Azure).
+    private static readonly byte[] _azureWireServerAddress = [168, 63, 129, 16];
 
     // fc00::/7 (IPv6 unique local) boundaries.
     private const byte UniqueLocalMask = 0xfe;
@@ -446,6 +477,7 @@ internal static class LocalFilteringProxy
         IsClassCPrivateOrReserved,
         IsBenchmarking,
         IsSixToFourRelayAnycast,
+        IsAzureWireServer,
         bytes => bytes[0] >= MulticastAndReservedFirstOctetMin,
     ];
 
@@ -474,6 +506,8 @@ internal static class LocalFilteringProxy
 
     private static bool IsSixToFourRelayAnycast(byte[] bytes) =>
         bytes[0] == SixToFourRelayFirstOctet && bytes[1] == SixToFourRelaySecondOctet && bytes[2] == SixToFourRelayThirdOctet;
+
+    private static bool IsAzureWireServer(byte[] bytes) => new ReadOnlySpan<byte>(bytes).SequenceEqual(_azureWireServerAddress);
 
     private static readonly Func<byte[], bool>[] _blockedIPv6BytePredicates =
     [

@@ -38,10 +38,12 @@ public partial class InvoicePdfLogoRenderingTests
         try
         {
             var secretFileUri = new System.Uri(secretFilePath).AbsoluteUri;
-            var html = RenderInvoiceHtml().Replace(
-                "</body>",
-                $"<img src=\"http://127.0.0.1:{server.Port}/evil\">" +
-                $"<img src=\"{secretFileUri}\"></body>");
+            var loopbackImageTag = $"<img src=\"http://127.0.0.1:{server.Port}/evil\">";
+            var secretFileImageTag = $"<img src=\"{secretFileUri}\">";
+            var html = RenderInvoiceHtml().Replace("</body>", loopbackImageTag + secretFileImageTag + "</body>");
+            html.Should().Contain(loopbackImageTag).And.Contain(secretFileImageTag,
+                "both injected <img> tags must actually be present in the rendered HTML, or the negative " +
+                "assertions below would pass vacuously if the template's </body> ever changed (case, whitespace)");
             var controller = CreateController(converter, CreateSettingsManager(allowExternalResources: true));
 
             // Act

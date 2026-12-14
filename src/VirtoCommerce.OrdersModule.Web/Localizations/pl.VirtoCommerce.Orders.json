@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Zezwól na zasoby zewnętrzne w PDF faktury",
-      "description": "Umożliwia mechanizmowi renderowania PDF faktury ładowanie obrazów (i innych zasobów zewnętrznych) z dowolnego adresu. Pozostaw wyłączone, aby zapobiec atakom typu Server-Side Request Forgery; dostęp do plików lokalnych i wykonywanie kodu JavaScript pozostają zablokowane niezależnie od tego ustawienia"
+      "description": "Umożliwia mechanizmowi renderowania PDF faktury ładowanie obrazów (i innych zasobów zewnętrznych) z adresów publicznych; adresy wewnętrzne i adresy metadanych chmury pozostają zablokowane niezależnie od tego ustawienia, podobnie jak dostęp do plików lokalnych i wykonywanie kodu JavaScript"
     }
   },
   "module": {

@@ -644,7 +644,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Allow external resources in invoice PDF",
-      "description": "Allows the invoice PDF renderer to load images (and any other external resource) from any address. Keep disabled to prevent server-side request forgery; local file access and JavaScript execution stay blocked either way"
+      "description": "Allows the invoice PDF renderer to load images (and any other external resource) from public addresses; internal and cloud-metadata addresses stay blocked either way, along with local file access and JavaScript execution"
     }
   },
   "module": {

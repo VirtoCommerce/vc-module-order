@@ -771,35 +771,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
             var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
 
-            var doc = CreatePdfDocument(htmlContent);
-            foreach (var objectSettings in doc.Objects)
-            {
-                objectSettings.WebSettings.EnableJavascript = false;
-                objectSettings.LoadSettings.BlockLocalFileAccess = true;
-                objectSettings.LoadSettings.Proxy = proxy;
-            }
-
-            var conversionTask = Task.Run(() => converter.Convert(doc));
-            var timeout = htmlToPdfOptions.Value.ConversionTimeout;
-            using var timeoutCts = new CancellationTokenSource();
-            var completedTask = await Task.WhenAny(conversionTask, Task.Delay(timeout, timeoutCts.Token));
-            if (completedTask != conversionTask)
-            {
-                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
-            }
-
-            await timeoutCts.CancelAsync();
-            return await conversionTask;
-        }
-
-        /// <remarks>
-        /// <see cref="GeneratePdf"/> re-applies <c>EnableJavascript = false</c>, <c>BlockLocalFileAccess = true</c>
-        /// and the network-gating <c>Proxy</c> unconditionally after calling this, so an override can change layout
-        /// settings but cannot use this method to re-enable JavaScript, local file access or unrestricted network access.
-        /// </remarks>
-        protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
-        {
-            return new HtmlToPdfDocument
+            var doc = new HtmlToPdfDocument
             {
                 GlobalSettings = {
                     PaperSize = EnumUtility.SafeParse(htmlToPdfOptions.Value.PaperSize, PaperKind.A4),
@@ -813,10 +785,27 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                             DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
                             MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
                             LoadImages = true,
+                            EnableJavascript = false,
+                        },
+                        LoadSettings = {
+                            BlockLocalFileAccess = true,
+                            Proxy = proxy,
                         },
                     }
                 }
             };
+
+            var conversionTask = Task.Run(() => converter.Convert(doc));
+            var timeout = htmlToPdfOptions.Value.ConversionTimeout;
+            using var timeoutCts = new CancellationTokenSource();
+            var completedTask = await Task.WhenAny(conversionTask, Task.Delay(timeout, timeoutCts.Token));
+            if (completedTask != conversionTask)
+            {
+                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
+            }
+
+            await timeoutCts.CancelAsync();
+            return await conversionTask;
         }
 
         /// <summary>

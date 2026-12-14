@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "允许发票PDF中使用外部资源",
-      "description": "允许发票PDF渲染器从任意地址加载图片（及其他外部资源）。保持禁用可防止服务器端请求伪造（SSRF）；无论如何，本地文件访问和JavaScript执行都将始终被阻止"
+      "description": "允许发票PDF渲染器从公共地址加载图片（及其他外部资源）；无论如何，内部地址和云元数据地址都将始终被阻止，本地文件访问和JavaScript执行同样如此"
     }
   },
   "module": {

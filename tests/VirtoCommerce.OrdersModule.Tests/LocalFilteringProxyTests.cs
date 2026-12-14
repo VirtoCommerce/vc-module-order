@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using VirtoCommerce.OrdersModule.Web.Pdf;
 using Xunit;
+using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
@@ -101,6 +103,83 @@ public partial class LocalFilteringProxyTests
     }
 
     [Fact]
+    public async Task Connect_ToAllowedTarget_TunnelsRequestAndRelaysResponse()
+    {
+        // Arrange: a throwaway listener running the real HandleAsync with a permissive predicate, so the relay
+        // itself (never exercised by the other tests here, which all target blocked/malformed addresses) actually runs.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var upstream = RecordingHttpServer.Start();
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyPort = ((IPEndPoint)proxyListener.LocalEndpoint).Port;
+        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxyPort, cancellationToken);
+        var stream = client.GetStream();
+        var connectRequest = Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{upstream.Port} HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\n\r\n");
+
+        // Act
+        await stream.WriteAsync(connectRequest, cancellationToken);
+        var buffer = new byte[512];
+        var read = await stream.ReadAsync(buffer, cancellationToken);
+        var connectResponse = Encoding.ASCII.GetString(buffer, 0, read);
+
+        var tunneledRequest = Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\n\r\n");
+        await stream.WriteAsync(tunneledRequest, cancellationToken);
+        read = await stream.ReadAsync(buffer, cancellationToken);
+        var tunneledResponse = Encoding.ASCII.GetString(buffer, 0, read);
+
+        // Assert
+        connectResponse.Should().StartWith("HTTP/1.1 200 Connection Established",
+            "an allowed CONNECT target must be tunnelled, not denied");
+        tunneledResponse.Should().StartWith("HTTP/1.1 200 OK",
+            "bytes written after the CONNECT handshake must actually reach the upstream through the tunnel and relay back");
+        upstream.WasHit.Should().BeTrue("the upstream must have actually received a request through the tunnel");
+
+        await acceptTask;
+    }
+
+    [Fact]
+    public async Task PlainHttpRequest_ToAllowedTarget_IsRelayedWithConnectionRewrittenToClose()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var upstream = RecordingHttpServer.Start();
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyPort = ((IPEndPoint)proxyListener.LocalEndpoint).Port;
+        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxyPort, cancellationToken);
+        var stream = client.GetStream();
+        var request = Encoding.ASCII.GetBytes(
+            $"GET http://127.0.0.1:{upstream.Port}/logo.png HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\nConnection: keep-alive\r\n\r\n");
+
+        // Act
+        await stream.WriteAsync(request, cancellationToken);
+        var buffer = new byte[512];
+        var read = await stream.ReadAsync(buffer, cancellationToken);
+        var response = Encoding.ASCII.GetString(buffer, 0, read);
+
+        // Assert
+        response.Should().StartWith("HTTP/1.1 200 OK", "a plain HTTP request to an allowed address must be forwarded and its response relayed back");
+        upstream.WasHit.Should().BeTrue("the upstream must have actually received the forwarded request");
+        upstream.LastRequestText.Should().Contain("Connection: close",
+            "the forwarded request must have Connection rewritten to close, regardless of what the client asked for")
+            .And.NotContain("keep-alive", "the client's own Connection header must not survive into the forwarded request");
+
+        await acceptTask;
+    }
+
+    private static async Task AcceptOnceAllowingAnyTargetAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        await LocalFilteringProxy.HandleAsync(client, _ => false);
+    }
+
+    [Fact]
     public async Task Connect_ToTargetWithOutOfRangePort_IsDeniedWith400()
     {
         // Arrange
@@ -148,6 +227,9 @@ public partial class LocalFilteringProxyTests
     [InlineData("192.88.99.1")] // 6to4 relay anycast (RFC 3068)
     [InlineData("::169.254.169.254")] // IPv4-compatible (deprecated) - wraps an IPv4 address, here cloud metadata
     [InlineData("::ffff:0:169.254.169.254")] // IPv4-translated - wraps an IPv4 address, here cloud metadata
+    [InlineData("::ffff:169.254.169.254")] // IPv4-mapped - what an AAAA record pointing at an IPv4 target looks like
+    [InlineData("::ffff:127.0.0.1")] // IPv4-mapped loopback
+    [InlineData("168.63.129.16")] // Azure host platform endpoint (WireServer/HostGAPlugin)
     public void IsBlockedAddress_ForInternalOrMetadataAddress_ReturnsTrue(string address)
     {
         // Arrange

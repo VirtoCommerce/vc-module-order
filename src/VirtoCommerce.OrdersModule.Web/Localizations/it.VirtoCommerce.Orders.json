@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Consenti risorse esterne nel PDF della fattura",
-      "description": "Consente al motore di rendering del PDF della fattura di caricare immagini (e qualsiasi altra risorsa esterna) da qualsiasi indirizzo. Mantenere disabilitato per prevenire il Server-Side Request Forgery; l'accesso ai file locali e l'esecuzione di JavaScript restano comunque bloccati"
+      "description": "Consente al motore di rendering del PDF della fattura di caricare immagini (e qualsiasi altra risorsa esterna) da indirizzi pubblici; gli indirizzi interni e di metadati cloud restano comunque bloccati, insieme all'accesso ai file locali e all'esecuzione di JavaScript"
     }
   },
   "module": {

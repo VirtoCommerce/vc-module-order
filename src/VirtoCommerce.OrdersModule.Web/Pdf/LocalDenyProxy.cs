@@ -13,9 +13,24 @@ internal static class LocalDenyProxy
     private static readonly byte[] _forbiddenResponse =
         Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 
-    private static readonly Lazy<string> _address = new(StartListener, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static string _address;
+    private static readonly Lock _startLock = new();
 
-    public static string Address => _address.Value;
+    public static string Address
+    {
+        get
+        {
+            if (_address != null)
+            {
+                return _address;
+            }
+
+            lock (_startLock)
+            {
+                return _address ??= StartListener();
+            }
+        }
+    }
 
     private static string StartListener()
     {
@@ -37,9 +52,14 @@ internal static class LocalDenyProxy
             {
                 client = await listener.AcceptTcpClientAsync();
             }
-            catch (Exception ex) when (ex is ObjectDisposedException or SocketException)
+            catch (ObjectDisposedException)
             {
                 return;
+            }
+            catch (SocketException)
+            {
+                // Transient (e.g. EMFILE/ECONNABORTED) - the listener itself is still usable, so keep accepting.
+                continue;
             }
 
             _ = DenyAsync(client);

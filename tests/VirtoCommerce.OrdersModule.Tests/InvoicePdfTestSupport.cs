@@ -206,6 +206,7 @@ internal static class InvoicePdfTestSupport
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _acceptLoop;
         private int _hitCount;
+        private volatile string _lastRequestText;
 
         private RecordingHttpServer(TcpListener listener)
         {
@@ -223,6 +224,8 @@ internal static class InvoicePdfTestSupport
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         public bool WasHit => Volatile.Read(ref _hitCount) > 0;
+
+        public string LastRequestText => _lastRequestText;
 
         private async Task AcceptLoopAsync(CancellationToken token)
         {
@@ -243,13 +246,17 @@ internal static class InvoicePdfTestSupport
             }
         }
 
-        private static async Task RespondAsync(TcpClient client)
+        private async Task RespondAsync(TcpClient client)
         {
             using (client)
             {
                 try
                 {
                     var stream = client.GetStream();
+                    var requestBuffer = new byte[4096];
+                    var read = await stream.ReadAsync(requestBuffer);
+                    _lastRequestText = Encoding.ASCII.GetString(requestBuffer, 0, read);
+
                     var body = Encoding.ASCII.GetBytes("<html></html>");
                     var headers = Encoding.ASCII.GetBytes(
                         $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");

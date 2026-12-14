@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Permitir recursos externos no PDF da fatura",
-      "description": "Permite que o renderizador do PDF da fatura carregue imagens (e qualquer outro recurso externo) de qualquer endereço. Mantenha desativado para evitar falsificação de solicitação do lado do servidor (SSRF); o acesso a arquivos locais e a execução de JavaScript permanecem bloqueados de qualquer forma"
+      "description": "Permite que o renderizador do PDF da fatura carregue imagens (e qualquer outro recurso externo) de endereços públicos; endereços internos e de metadados da nuvem permanecem bloqueados de qualquer forma, assim como o acesso a arquivos locais e a execução de JavaScript"
     }
   },
   "module": {
