@@ -384,7 +384,6 @@ internal static class LocalFilteringProxy
     private const byte BenchmarkingSecondOctetMin = 18;
     private const byte BenchmarkingSecondOctetMax = 19;
     private const byte MulticastAndReservedFirstOctetMin = 224;
-    private const int ThirdOctetIndex = 2;
     private const byte SixToFourRelayFirstOctet = 192; // 192.88.99.0/24 (6to4 relay anycast, RFC 3068)
     private const byte SixToFourRelaySecondOctet = 88;
     private const byte SixToFourRelayThirdOctet = 99;
@@ -406,10 +405,8 @@ internal static class LocalFilteringProxy
     private static readonly byte[] _nat64LocalUsePrefix = [0x00, 0x64, 0xff, 0x9b, 0x00, 0x01];
 
     // 2001::/32 (Teredo, RFC 4380 - tunnels an obfuscated IPv4 address through NAT traversal).
-    private const byte TeredoFirstByte = 0x20;
-    private const byte TeredoSecondByte = 0x01;
-    private const byte TeredoThirdByte = 0x00;
-    private const byte TeredoFourthByte = 0x00;
+    private const int TeredoPrefixLength = 4;
+    private static readonly byte[] _teredoPrefix = [0x20, 0x01, 0x00, 0x00];
 
     // ::a.b.c.d/96 (IPv4-compatible, deprecated by RFC 4291 - also wraps an IPv4 address).
     private const int Ipv4CompatiblePrefixLength = 12;
@@ -470,13 +467,13 @@ internal static class LocalFilteringProxy
     private static bool IsClassCPrivateOrReserved(byte[] bytes) =>
         bytes[0] == ClassCPrivateFirstOctet &&
         (bytes[1] == ClassCPrivateSecondOctet ||
-            (bytes[1] == ClassCReservedSecondOctet && bytes[ThirdOctetIndex] is IetfProtocolAssignmentsThirdOctet or TestNet1ThirdOctet));
+            (bytes[1] == ClassCReservedSecondOctet && bytes[2] is IetfProtocolAssignmentsThirdOctet or TestNet1ThirdOctet));
 
     private static bool IsBenchmarking(byte[] bytes) =>
         bytes[0] == BenchmarkingFirstOctet && bytes[1] is >= BenchmarkingSecondOctetMin and <= BenchmarkingSecondOctetMax;
 
     private static bool IsSixToFourRelayAnycast(byte[] bytes) =>
-        bytes[0] == SixToFourRelayFirstOctet && bytes[1] == SixToFourRelaySecondOctet && bytes[ThirdOctetIndex] == SixToFourRelayThirdOctet;
+        bytes[0] == SixToFourRelayFirstOctet && bytes[1] == SixToFourRelaySecondOctet && bytes[2] == SixToFourRelayThirdOctet;
 
     private static readonly Func<byte[], bool>[] _blockedIPv6BytePredicates =
     [
@@ -512,7 +509,7 @@ internal static class LocalFilteringProxy
     private static bool IsNat64LocalUse(byte[] bytes) => new ReadOnlySpan<byte>(bytes, 0, Nat64LocalUsePrefixLength).SequenceEqual(_nat64LocalUsePrefix);
 
     private static bool IsTeredo(byte[] bytes) =>
-        bytes[0] == TeredoFirstByte && bytes[1] == TeredoSecondByte && bytes[2] == TeredoThirdByte && bytes[3] == TeredoFourthByte;
+        new ReadOnlySpan<byte>(bytes, 0, TeredoPrefixLength).SequenceEqual(_teredoPrefix);
 
     private static bool IsIPv4Compatible(byte[] bytes) =>
         new ReadOnlySpan<byte>(bytes, 0, Ipv4CompatiblePrefixLength).SequenceEqual(_ipv4CompatiblePrefix);

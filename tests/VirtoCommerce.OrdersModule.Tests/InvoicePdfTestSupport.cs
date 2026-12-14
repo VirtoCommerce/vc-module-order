@@ -78,7 +78,7 @@ internal static class InvoicePdfTestSupport
         return stream.ToArray();
     }
 
-    private static void WriteChunk(Stream stream, string type, byte[] data)
+    private static void WriteChunk(MemoryStream stream, string type, byte[] data)
     {
         var length = new byte[FieldSizeBytes];
         WriteBigEndian(length, 0, data.Length);
