@@ -9,8 +9,11 @@ using Xunit;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
-public class LocalFilteringProxyTests
+public partial class LocalFilteringProxyTests
 {
+    [GeneratedRegex("(?im)^Connection:")]
+    private static partial Regex ConnectionHeaderPattern();
+
     [Fact]
     public void BuildForwardableHead_RewritesConnectionHeaderAndDropsProxyConnection()
     {
@@ -32,7 +35,7 @@ public class LocalFilteringProxyTests
         var forwardText = Encoding.ASCII.GetString(forwardHead);
         forwardText.Should().Contain("Connection: close", "the origin must close once it has answered, instead of waiting to be reused");
         forwardText.Should().NotContain("Proxy-Connection", "a stale Proxy-Connection header must not survive into the forwarded request");
-        Regex.Matches(forwardText, "(?im)^Connection:").Count.Should().Be(1, "the original Connection header must be replaced, not duplicated");
+        ConnectionHeaderPattern().Count(forwardText).Should().Be(1, "the original Connection header must be replaced, not duplicated");
         forwardText.Should().StartWith("GET /logo.png HTTP/1.1\r\n", "the request line itself must be forwarded unchanged");
         forwardText.Should().Contain("Host: example.com\r\n", "unrelated headers must be forwarded unchanged");
     }

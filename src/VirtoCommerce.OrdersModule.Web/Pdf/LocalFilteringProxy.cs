@@ -411,17 +411,22 @@ internal static class LocalFilteringProxy
         };
     }
 
+    private static readonly Func<byte[], bool>[] _blockedIPv4Predicates =
+    [
+        bytes => bytes[0] == AllZerosFirstOctet,
+        bytes => bytes[0] == ClassAPrivateFirstOctet,
+        IsCarrierGradeNat,
+        IsLinkLocal,
+        IsClassBPrivate,
+        IsClassCPrivateOrReserved,
+        IsBenchmarking,
+        bytes => bytes[0] >= MulticastAndReservedFirstOctetMin,
+    ];
+
     private static bool IsBlockedIPv4Address(IPAddress address)
     {
         var bytes = address.GetAddressBytes();
-        return bytes[0] == AllZerosFirstOctet
-            || bytes[0] == ClassAPrivateFirstOctet
-            || IsCarrierGradeNat(bytes)
-            || IsLinkLocal(bytes)
-            || IsClassBPrivate(bytes)
-            || IsClassCPrivateOrReserved(bytes)
-            || IsBenchmarking(bytes)
-            || bytes[0] >= MulticastAndReservedFirstOctetMin;
+        return Array.Exists(_blockedIPv4Predicates, predicate => predicate(bytes));
     }
 
     private static bool IsCarrierGradeNat(byte[] bytes) =>
