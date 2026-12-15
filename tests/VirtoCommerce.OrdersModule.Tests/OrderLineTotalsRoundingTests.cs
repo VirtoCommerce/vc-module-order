@@ -9,16 +9,16 @@ using Xunit;
 
 namespace VirtoCommerce.OrdersModule.Tests
 {
-    // VCST-6824: a line total is rounded once from the exact unit price, so the order line and the order total
-    // match the unit price shown in the catalog and the cart under any currency rounding policy
+    // VCST-6824: the unit price is rounded once and the line is that price times the quantity, so the order line and
+    // the order total match the unit price shown in the catalog and the cart under any currency rounding policy
     public class OrderLineTotalsRoundingTests
     {
         [Theory]
         //           RoundingType,  Digits, Price,   SalePrice, Tax,   Qty, ExtendedPriceWithTax, OrderTotal
         [InlineData("Rounding001",    2,    12.5549,   6.52,    0.20,   1,        7.82,              7.82)]
         [InlineData("Rounding001",    2,    12.5649,   6.53,    0.21,   1,        7.90,              7.90)]
-        [InlineData("Rounding001",    0,    10.50,     7.20,    0.20,   1,        9,                 9)]
-        [InlineData("Rounding005Up",  2,    19.99,    14.97,    0.081,  3,       48.55,             48.55)]
+        [InlineData("Rounding001",    0,    10.50,     7.20,    0.20,   1,        8,                 8)]
+        [InlineData("Rounding005Up",  2,    19.99,    14.97,    0.081,  3,       48.65,             48.65)]
         [InlineData("Rounding001",    2,    20.00,    15.00,    0.20,   2,       36.00,             36.00)]
         public void CalculateTotals_SingleLine_LineAndOrderTotalMatchUnitPrice(string roundingType, int digits, decimal price, decimal salePrice, decimal tax, int quantity,
             decimal expectedExtendedPriceWithTax, decimal expectedOrderTotal)
@@ -62,6 +62,51 @@ namespace VirtoCommerce.OrdersModule.Tests
             Assert.Equal(order.Items.Sum(x => x.ListTotal), order.SubTotal);
             Assert.Equal(order.Items.Sum(x => x.ExtendedPrice), order.SubTotal - order.SubTotalDiscount);
             Assert.Equal(order.Items.Sum(x => x.ExtendedPriceWithTax), order.Total);
+        }
+
+        [Theory]
+        //           RoundingType,    Digits, Price,   SalePrice, Tax,  Qty, PlacedPrice, ExtendedPrice, ExtendedPriceWithTax
+        [InlineData("Rounding001",      0,    10.50,     7.20,    0.20,  3,    7,           21,            25)]
+        [InlineData("Rounding005Up",    2,    24.99,     8.01,    0.21,  3,    8.05,        24.15,         29.25)]
+        [InlineData("Rounding001",      2,    12.5549,   6.37,    0.20,  5,    6.37,        31.85,         38.22)]
+        [InlineData("Rounding001",      2,    49.95,    44.955,   0.21,  2,    44.96,       89.92,        108.80)]
+        public void CalculateTotals_UnitPriceTimesQuantityEqualsLine(string roundingType, int digits, decimal price, decimal salePrice, decimal tax, int quantity,
+            decimal expectedPlacedPrice, decimal expectedExtendedPrice, decimal expectedExtendedPriceWithTax)
+        {
+            // Arrange
+            var currency = CreateCurrency(roundingType, digits);
+            var lineItem = CreateLineItem(price, salePrice, tax, quantity);
+            var order = new CustomerOrder { Currency = currency.Code, Items = new List<LineItem> { lineItem } };
+
+            // Act
+            CreateCalculator(currency).CalculateTotals(order);
+
+            // Assert
+            Assert.Equal(expectedPlacedPrice, lineItem.PlacedPrice);
+            Assert.Equal(expectedExtendedPrice, lineItem.ExtendedPrice);
+            Assert.Equal(lineItem.PlacedPrice * quantity, lineItem.ExtendedPrice);
+            Assert.Equal(expectedExtendedPriceWithTax, lineItem.ExtendedPriceWithTax);
+            Assert.Equal(expectedExtendedPriceWithTax, order.Total);
+            Assert.Equal(lineItem.ExtendedPrice, lineItem.ListTotal - lineItem.DiscountTotal);
+            Assert.Equal(lineItem.ExtendedPriceWithTax, lineItem.ExtendedPrice + lineItem.TaxTotal);
+        }
+
+        [Fact]
+        public void CalculateTotals_Twice_SameResult()
+        {
+            // Arrange
+            var currency = CreateCurrency("Rounding005Up", 2);
+            var lineItem = CreateLineItem(24.99m, 8.01m, 0.21m, 3);
+            var order = new CustomerOrder { Currency = currency.Code, Items = new List<LineItem> { lineItem } };
+            var calculator = CreateCalculator(currency);
+            calculator.CalculateTotals(order);
+            var first = (lineItem.PlacedPrice, lineItem.ExtendedPrice, lineItem.ExtendedPriceWithTax, order.Total);
+
+            // Act
+            calculator.CalculateTotals(order);
+
+            // Assert
+            Assert.Equal(first, (lineItem.PlacedPrice, lineItem.ExtendedPrice, lineItem.ExtendedPriceWithTax, order.Total));
         }
 
         [Fact]

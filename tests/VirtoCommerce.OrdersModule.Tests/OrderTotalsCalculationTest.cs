@@ -22,12 +22,12 @@ namespace VirtoCommerce.OrdersModule.Tests
             [MidpointRounding.ToZero,        49.95m,      4.9950m,       1,         49.95m,    5.00m,        44.95m],
             [MidpointRounding.AwayFromZero,  26.25m,      1.3125m,       1,         26.25m,    1.31m,        24.94m],
             [MidpointRounding.ToZero,        26.25m,      1.3125m,       1,         26.25m,    1.32m,        24.93m],
-            [MidpointRounding.AwayFromZero,  26.25m,      1.3125m,       3,         78.75m,    3.94m,        74.81m],
-            [MidpointRounding.ToZero,        26.25m,      1.3125m,       3,         78.75m,    3.94m,        74.81m],
+            [MidpointRounding.AwayFromZero,  26.25m,      1.3125m,       3,         78.75m,    3.93m,        74.82m],
+            [MidpointRounding.ToZero,        26.25m,      1.3125m,       3,         78.75m,    3.96m,        74.79m],
             [MidpointRounding.AwayFromZero, 422.50m,    190.1250m,       1,        422.50m,  190.12m,       232.38m],
             [MidpointRounding.ToZero,       422.50m,    190.1250m,       1,        422.50m,  190.13m,       232.37m],
-            [MidpointRounding.AwayFromZero, 422.50m,    190.1250m,      10,       4225.00m, 1901.25m,      2323.75m],
-            [MidpointRounding.ToZero,       422.50m,    190.1250m,      10,       4225.00m, 1901.25m,      2323.75m],
+            [MidpointRounding.AwayFromZero, 422.50m,    190.1250m,      10,       4225.00m, 1901.20m,      2323.80m],
+            [MidpointRounding.ToZero,       422.50m,    190.1250m,      10,       4225.00m, 1901.30m,      2323.70m],
         ];
 
         [Theory]
