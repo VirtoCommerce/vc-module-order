@@ -53,7 +53,7 @@ internal sealed class RecordingHttpServer : IAsyncDisposable
         }
     }
 
-    private async Task RespondAsync(TcpClient client)
+    private static async Task RespondAsync(TcpClient client)
     {
         using (client)
         {

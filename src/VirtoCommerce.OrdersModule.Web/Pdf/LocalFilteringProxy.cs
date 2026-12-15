@@ -11,7 +11,7 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
 /// <summary>A SOCKS5 proxy that resolves the requested target and relays the connection only if every
 /// candidate address is public - backs the invoice PDF renderer when <c>AllowExternalResources</c> is on.</summary>
-internal static class LocalFilteringProxy
+internal static partial class LocalFilteringProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RelayTimeout = TimeSpan.FromSeconds(20);
@@ -24,6 +24,15 @@ internal static class LocalFilteringProxy
     public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, client => HandleAsync(client), _logger);
 
     internal static void Initialize(ILogger logger) => _logger = logger ?? NullLogger.Instance;
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Rejected a malformed SOCKS5 request from the invoice PDF renderer")]
+    private static partial void LogMalformedRequest(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: resolved to a disallowed address")]
+    private static partial void LogDeniedByPolicy(ILogger logger, string target);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Could not reach invoice PDF renderer target {Target}")]
+    private static partial void LogHostUnreachable(ILogger logger, Exception exception, string target);
 
     /// <summary>
     /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
@@ -54,7 +63,7 @@ internal static class LocalFilteringProxy
 
                 if (request == null)
                 {
-                    _logger.LogInformation("Rejected a malformed SOCKS5 request from the invoice PDF renderer");
+                    LogMalformedRequest(_logger);
 
                     using var malformedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure, malformedCts.Token);
@@ -69,7 +78,7 @@ internal static class LocalFilteringProxy
 
                 if (targetAddress == null)
                 {
-                    _logger.LogInformation("Denied invoice PDF renderer connection to {Target}: resolved to a disallowed address", request);
+                    LogDeniedByPolicy(_logger, request.ToString());
 
                     using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
@@ -84,7 +93,7 @@ internal static class LocalFilteringProxy
                 }
                 catch (Exception ex) when (ex is SocketException or OperationCanceledException)
                 {
-                    _logger.LogInformation(ex, "Could not reach invoice PDF renderer target {Target}", request);
+                    LogHostUnreachable(_logger, ex, request.ToString());
 
                     using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);

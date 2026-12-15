@@ -21,6 +21,9 @@ internal static class Socks5Protocol
     private const byte AddressTypeIPv4 = 0x01;
     private const byte AddressTypeDomainName = 0x03;
     private const byte AddressTypeIPv6 = 0x04;
+    private const int AddressTypeHeaderIndex = 3;
+    private const int IPv4AddressLength = 4;
+    private const int IPv6AddressLength = 16;
 
     public const byte ReplySucceeded = 0x00;
     public const byte ReplyGeneralFailure = 0x01;
@@ -66,49 +69,10 @@ internal static class Socks5Protocol
             return null;
         }
 
-        string domainName = null;
-        IPAddress address = null;
-
-        switch (header[3])
+        var target = await ReadTargetAsync(stream, header[AddressTypeHeaderIndex], token);
+        if (target == null)
         {
-            case AddressTypeIPv4:
-                var v4 = new byte[4];
-                if (!await ReadExactAsync(stream, v4, token))
-                {
-                    return null;
-                }
-
-                address = new IPAddress(v4);
-                break;
-
-            case AddressTypeIPv6:
-                var v6 = new byte[16];
-                if (!await ReadExactAsync(stream, v6, token))
-                {
-                    return null;
-                }
-
-                address = new IPAddress(v6);
-                break;
-
-            case AddressTypeDomainName:
-                var lengthBuffer = new byte[1];
-                if (!await ReadExactAsync(stream, lengthBuffer, token))
-                {
-                    return null;
-                }
-
-                var domainBytes = new byte[lengthBuffer[0]];
-                if (domainBytes.Length > 0 && !await ReadExactAsync(stream, domainBytes, token))
-                {
-                    return null;
-                }
-
-                domainName = Encoding.ASCII.GetString(domainBytes);
-                break;
-
-            default:
-                return null;
+            return null;
         }
 
         var portBuffer = new byte[2];
@@ -118,7 +82,45 @@ internal static class Socks5Protocol
         }
 
         var port = (portBuffer[0] << 8) | portBuffer[1];
-        return new Socks5Request(domainName, address, port);
+        return new Socks5Request(target.Value.DomainName, target.Value.Address, port);
+    }
+
+    private static Task<(string DomainName, IPAddress Address)?> ReadTargetAsync(NetworkStream stream, byte addressType, CancellationToken token) =>
+        addressType switch
+        {
+            AddressTypeIPv4 => ReadAddressAsync(stream, IPv4AddressLength, token),
+            AddressTypeIPv6 => ReadAddressAsync(stream, IPv6AddressLength, token),
+            AddressTypeDomainName => ReadDomainNameAsync(stream, token),
+            _ => Task.FromResult<(string, IPAddress)?>(null),
+        };
+
+    private static async Task<(string DomainName, IPAddress Address)?> ReadAddressAsync(NetworkStream stream, int addressLength, CancellationToken token)
+    {
+        var addressBytes = new byte[addressLength];
+        if (!await ReadExactAsync(stream, addressBytes, token))
+        {
+            return null;
+        }
+
+        return (null, new IPAddress(addressBytes));
+    }
+
+    private static async Task<(string DomainName, IPAddress Address)?> ReadDomainNameAsync(NetworkStream stream, CancellationToken token)
+    {
+        var lengthBuffer = new byte[1];
+        if (!await ReadExactAsync(stream, lengthBuffer, token))
+        {
+            return null;
+        }
+
+        var domainLength = lengthBuffer[0];
+        var domainBytes = new byte[domainLength];
+        if (domainLength > 0 && !await ReadExactAsync(stream, domainBytes, token))
+        {
+            return null;
+        }
+
+        return (Encoding.ASCII.GetString(domainBytes), null);
     }
 
     /// <summary>Writes a fixed 10-byte reply (BND.ADDR 0.0.0.0, BND.PORT 0 - wkhtmltopdf never uses them).</summary>

@@ -10,7 +10,7 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
 /// <summary>A SOCKS5 proxy that refuses every CONNECT outright, without resolving or even looking at the
 /// requested target - backs the invoice PDF renderer when <c>AllowExternalResources</c> is off.</summary>
-internal static class LocalDenyProxy
+internal static partial class LocalDenyProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);
 
@@ -21,6 +21,9 @@ internal static class LocalDenyProxy
     public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, DenyAsync, _logger);
 
     internal static void Initialize(ILogger logger) => _logger = logger ?? NullLogger.Instance;
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: external network access is off")]
+    private static partial void LogDenied(ILogger logger, string target);
 
     private static async Task DenyAsync(TcpClient client)
     {
@@ -40,7 +43,7 @@ internal static class LocalDenyProxy
                 await Socks5Protocol.WriteNoAuthReplyAsync(stream, setupCts.Token);
                 var request = await Socks5Protocol.ReadConnectRequestAsync(stream, setupCts.Token);
 
-                _logger.LogInformation("Denied invoice PDF renderer connection to {Target}: external network access is off", request?.ToString() ?? "(malformed request)");
+                LogDenied(_logger, request?.ToString() ?? "(malformed request)");
 
                 await Socks5Protocol.WriteReplyAsync(stream, Socks5Protocol.ReplyConnectionNotAllowed, setupCts.Token);
             }
