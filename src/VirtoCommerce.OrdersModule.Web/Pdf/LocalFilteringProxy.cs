@@ -4,6 +4,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
@@ -17,8 +19,11 @@ internal static class LocalFilteringProxy
 
     private static string _address;
     private static readonly Lock _startLock = new();
+    private static ILogger _logger = NullLogger.Instance;
 
-    public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, client => HandleAsync(client));
+    public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, client => HandleAsync(client), _logger);
+
+    internal static void Initialize(ILogger logger) => _logger = logger ?? NullLogger.Instance;
 
     /// <summary>
     /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
@@ -49,6 +54,8 @@ internal static class LocalFilteringProxy
 
                 if (request == null)
                 {
+                    _logger.LogInformation("Rejected a malformed SOCKS5 request from the invoice PDF renderer");
+
                     using var malformedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure, malformedCts.Token);
                     return;
@@ -62,6 +69,8 @@ internal static class LocalFilteringProxy
 
                 if (targetAddress == null)
                 {
+                    _logger.LogInformation("Denied invoice PDF renderer connection to {Target}: resolved to a disallowed address", request);
+
                     using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
                     return;
@@ -75,6 +84,8 @@ internal static class LocalFilteringProxy
                 }
                 catch (Exception ex) when (ex is SocketException or OperationCanceledException)
                 {
+                    _logger.LogInformation(ex, "Could not reach invoice PDF renderer target {Target}", request);
+
                     using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);
                     return;

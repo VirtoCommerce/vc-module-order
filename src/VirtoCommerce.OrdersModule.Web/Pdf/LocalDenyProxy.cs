@@ -3,6 +3,8 @@ using System.IO;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
@@ -14,8 +16,11 @@ internal static class LocalDenyProxy
 
     private static string _address;
     private static readonly Lock _startLock = new();
+    private static ILogger _logger = NullLogger.Instance;
 
-    public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, DenyAsync);
+    public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, DenyAsync, _logger);
+
+    internal static void Initialize(ILogger logger) => _logger = logger ?? NullLogger.Instance;
 
     private static async Task DenyAsync(TcpClient client)
     {
@@ -33,7 +38,10 @@ internal static class LocalDenyProxy
                 }
 
                 await Socks5Protocol.WriteNoAuthReplyAsync(stream, setupCts.Token);
-                await Socks5Protocol.ReadConnectRequestAsync(stream, setupCts.Token);
+                var request = await Socks5Protocol.ReadConnectRequestAsync(stream, setupCts.Token);
+
+                _logger.LogInformation("Denied invoice PDF renderer connection to {Target}: external network access is off", request?.ToString() ?? "(malformed request)");
+
                 await Socks5Protocol.WriteReplyAsync(stream, Socks5Protocol.ReplyConnectionNotAllowed, setupCts.Token);
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)

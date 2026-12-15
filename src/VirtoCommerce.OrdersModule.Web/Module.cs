@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using VirtoCommerce.NotificationsModule.Core.Services;
 using VirtoCommerce.NotificationsModule.TemplateLoader.FileSystem;
@@ -33,6 +34,7 @@ using VirtoCommerce.OrdersModule.Data.Services;
 using VirtoCommerce.OrdersModule.Data.SqlServer;
 using VirtoCommerce.OrdersModule.Web.Extensions;
 using VirtoCommerce.OrdersModule.Web.JsonConverters;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.DynamicProperties;
 using VirtoCommerce.Platform.Core.Events;
@@ -168,6 +170,10 @@ namespace VirtoCommerce.OrdersModule.Web
         public void PostInitialize(IApplicationBuilder appBuilder)
         {
             _appBuilder = appBuilder;
+
+            var loggerFactory = appBuilder.ApplicationServices.GetRequiredService<ILoggerFactory>();
+            LocalDenyProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalDenyProxy).FullName));
+            LocalFilteringProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalFilteringProxy).FullName));
 
             var dynamicPropertyRegistrar = appBuilder.ApplicationServices.GetRequiredService<IDynamicPropertyRegistrar>();
             dynamicPropertyRegistrar.RegisterType<CustomerOrder>();

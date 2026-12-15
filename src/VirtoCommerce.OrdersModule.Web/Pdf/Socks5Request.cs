@@ -9,4 +9,6 @@ internal sealed class Socks5Request(string domainName, IPAddress address, int po
     public string DomainName { get; } = domainName;
     public IPAddress Address { get; } = address;
     public int Port { get; } = port;
+
+    public override string ToString() => $"{DomainName ?? Address.ToString()}:{Port}";
 }

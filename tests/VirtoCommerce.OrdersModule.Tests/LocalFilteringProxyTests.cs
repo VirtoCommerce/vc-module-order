@@ -17,6 +17,8 @@ public class LocalFilteringProxyTests
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
+        var logSpy = new LogSpy();
+        LocalFilteringProxy.Initialize(logSpy);
 
         // Act
         var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "127.0.0.1:9999", cancellationToken);
@@ -24,6 +26,9 @@ public class LocalFilteringProxyTests
         // Assert
         reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
             "a loopback target must be denied even when AllowExternalResources is on, the same as any other blocked address");
+        logSpy.Messages.Should().Contain(message => message.Contains("127.0.0.1:9999"),
+            "a denied connection must be logged with its target, or an operator enabling AllowExternalResources " +
+            "later has nothing to tell them why an image never loaded");
     }
 
     [Fact]
@@ -72,6 +77,30 @@ public class LocalFilteringProxyTests
         }
 
         await acceptTask;
+    }
+
+    [Fact]
+    public async Task Connect_ToUnreachableTarget_IsDeniedWithHostUnreachableAndLogged()
+    {
+        // Arrange: a permissive predicate so the target passes the denylist, then fails at the TCP connect
+        // itself - nothing listens on loopback port 1, so the connection is refused immediately.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var logSpy = new LogSpy();
+        LocalFilteringProxy.Initialize(logSpy);
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyAddress = $"socks5://127.0.0.1:{((IPEndPoint)proxyListener.LocalEndpoint).Port}";
+        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
+
+        // Act
+        var reply = await SendSocks5ConnectRequestAsync(proxyAddress, "127.0.0.1:1", cancellationToken);
+        await acceptTask;
+
+        // Assert
+        reply.Should().Be(Socks5Protocol.ReplyHostUnreachable,
+            "a target that passes the denylist but refuses the TCP connection must fail with host-unreachable, not hang or deny");
+        logSpy.Messages.Should().Contain(message => message.Contains("127.0.0.1:1"),
+            "a host-unreachable target must be logged too, or an operator sees a missing image with no trace of why");
     }
 
     private static async Task AcceptOnceAllowingAnyTargetAsync(TcpListener listener, CancellationToken cancellationToken)

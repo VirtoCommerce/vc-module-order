@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
@@ -14,7 +15,7 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 /// </summary>
 internal static class LocalProxyListener
 {
-    public static string StartListener(ref string cachedAddress, Lock startLock, Func<TcpClient, Task> handleConnection)
+    public static string StartListener(ref string cachedAddress, Lock startLock, Func<TcpClient, Task> handleConnection, ILogger logger)
     {
         if (cachedAddress != null)
         {
@@ -23,11 +24,11 @@ internal static class LocalProxyListener
 
         lock (startLock)
         {
-            return cachedAddress ??= Start(handleConnection);
+            return cachedAddress ??= Start(handleConnection, logger);
         }
     }
 
-    private static string Start(Func<TcpClient, Task> handleConnection)
+    private static string Start(Func<TcpClient, Task> handleConnection, ILogger logger)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -35,13 +36,13 @@ internal static class LocalProxyListener
 
         using (ExecutionContext.SuppressFlow())
         {
-            _ = Task.Run(() => AcceptLoopAsync(listener, handleConnection));
+            _ = Task.Run(() => AcceptLoopAsync(listener, handleConnection, logger));
         }
 
         return $"socks5://127.0.0.1:{port}";
     }
 
-    private static async Task AcceptLoopAsync(TcpListener listener, Func<TcpClient, Task> handleConnection)
+    private static async Task AcceptLoopAsync(TcpListener listener, Func<TcpClient, Task> handleConnection, ILogger logger)
     {
         while (true)
         {
@@ -54,9 +55,10 @@ internal static class LocalProxyListener
             {
                 return;
             }
-            catch (SocketException)
+            catch (SocketException ex)
             {
                 // Transient (e.g. EMFILE/ECONNABORTED) - the listener itself is still usable, so keep accepting.
+                logger.LogWarning(ex, "Transient error accepting a PDF renderer proxy connection; still accepting new connections.");
                 continue;
             }
 
