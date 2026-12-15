@@ -29,10 +29,10 @@ internal static partial class LocalFilteringProxy
     private static partial void LogMalformedRequest(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: resolved to a disallowed address")]
-    private static partial void LogDeniedByPolicy(ILogger logger, string target);
+    private static partial void LogDeniedByPolicy(ILogger logger, Socks5Request target);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Could not reach invoice PDF renderer target {Target}")]
-    private static partial void LogHostUnreachable(ILogger logger, Exception exception, string target);
+    private static partial void LogHostUnreachable(ILogger logger, Exception exception, Socks5Request target);
 
     /// <summary>
     /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
@@ -78,10 +78,7 @@ internal static partial class LocalFilteringProxy
 
                 if (targetAddress == null)
                 {
-                    if (_logger.IsEnabled(LogLevel.Information))
-                    {
-                        LogDeniedByPolicy(_logger, request.ToString());
-                    }
+                    LogDeniedByPolicy(_logger, request);
 
                     using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
@@ -96,10 +93,7 @@ internal static partial class LocalFilteringProxy
                 }
                 catch (Exception ex) when (ex is SocketException or OperationCanceledException)
                 {
-                    if (_logger.IsEnabled(LogLevel.Information))
-                    {
-                        LogHostUnreachable(_logger, ex, request.ToString());
-                    }
+                    LogHostUnreachable(_logger, ex, request);
 
                     using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);

@@ -23,7 +23,7 @@ internal static partial class LocalDenyProxy
     internal static void Initialize(ILogger logger) => _logger = logger ?? NullLogger.Instance;
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: external network access is off")]
-    private static partial void LogDenied(ILogger logger, string target);
+    private static partial void LogDenied(ILogger logger, Socks5Request target);
 
     private static async Task DenyAsync(TcpClient client)
     {
@@ -43,10 +43,7 @@ internal static partial class LocalDenyProxy
                 await Socks5Protocol.WriteNoAuthReplyAsync(stream, setupCts.Token);
                 var request = await Socks5Protocol.ReadConnectRequestAsync(stream, setupCts.Token);
 
-                if (_logger.IsEnabled(LogLevel.Information))
-                {
-                    LogDenied(_logger, request?.ToString() ?? "(malformed request)");
-                }
+                LogDenied(_logger, request);
 
                 await Socks5Protocol.WriteReplyAsync(stream, Socks5Protocol.ReplyConnectionNotAllowed, setupCts.Token);
             }
