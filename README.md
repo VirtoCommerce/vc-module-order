@@ -110,6 +110,7 @@ The module implements a document-centric architecture where:
   - `order:refund` - Process refunds
   - `order:dashboardstatistics:view` - View dashboard statistics
 * **Scope-based access**: Restrict access by store or organization
+* **Creating orders** (`POST api/order/customerOrders`): the new order must be within the caller's `order:create` scope. A body that carries the Id of an existing order changes that order, so it also needs `order:update` for the stored order and for the order as sent, as on `PUT`. The response is the saved order as the caller may read it (prices withheld without `order:read_prices`).
 
 ## Configuration
 
