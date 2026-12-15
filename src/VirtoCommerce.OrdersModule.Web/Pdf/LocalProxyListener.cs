@@ -15,6 +15,8 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 /// </summary>
 internal static class LocalProxyListener
 {
+    private static readonly TimeSpan AcceptErrorBackoff = TimeSpan.FromMilliseconds(250);
+
     public static string StartListener(ref string cachedAddress, Lock startLock, Func<TcpClient, Task> handleConnection, ILogger logger)
     {
         if (cachedAddress != null)
@@ -58,7 +60,10 @@ internal static class LocalProxyListener
             catch (SocketException ex)
             {
                 // Transient (e.g. EMFILE/ECONNABORTED) - the listener itself is still usable, so keep accepting.
+                // A short backoff avoids spinning a core on a persistent resource shortage, where the next
+                // AcceptTcpClientAsync would otherwise fail again immediately.
                 logger.LogWarning(ex, "Transient error accepting a PDF renderer proxy connection; still accepting new connections.");
+                await Task.Delay(AcceptErrorBackoff);
                 continue;
             }
 

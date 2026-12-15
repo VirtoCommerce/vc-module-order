@@ -803,17 +803,25 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new TimeoutException($"PDF generation did not complete within {timeout}.");
             }
 
+            var conversionTask = Task.Run(() =>
+            {
+                try
+                {
+                    return converter.Convert(doc);
+                }
+                finally
+                {
+                    _conversionGate.Release();
+                }
+            });
+
             try
             {
-                return await Task.Run(() => converter.Convert(doc)).WaitAsync(timeout);
+                return await conversionTask.WaitAsync(timeout);
             }
             catch (TimeoutException)
             {
                 throw new TimeoutException($"PDF generation did not complete within {timeout}.");
-            }
-            finally
-            {
-                _conversionGate.Release();
             }
         }
 

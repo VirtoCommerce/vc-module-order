@@ -9,11 +9,14 @@ using DinkToPdf.Contracts;
 using FluentAssertions;
 using Scriban;
 using Scriban.Runtime;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using Xunit;
 using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
+// See InvoicePdfGenerationTests for why this class joins the same collection.
+[Collection("InvoicePdfPipeline")]
 public partial class InvoicePdfLogoRenderingTests
 {
     [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
@@ -112,6 +115,32 @@ public partial class InvoicePdfLogoRenderingTests
         {
             File.Delete(secretFilePath);
         }
+    }
+
+    [Fact]
+    public async Task GeneratePdf_WithExternalResourcesDeniedByDefault_SendsTheUnresolvedHostNameToTheProxy()
+    {
+        // Arrange: every other test here uses an IP literal, which the real renderer could in principle have
+        // resolved itself before ever reaching the proxy - that would still pass the rest of this suite. A
+        // ".invalid" host (RFC 2606) can never resolve, so if it reaches the log at all, the renderer handed it
+        // to the proxy unresolved, as a SOCKS5 domain name - the round's central claim.
+        const string ProbeHost = "ssrf-probe.invalid";
+        var logSpy = new LogSpy();
+        LocalDenyProxy.Initialize(logSpy);
+        var httpImageTag = $"<img src=\"http://{ProbeHost}/evil.png\">";
+        var httpsImageTag = $"<img src=\"https://{ProbeHost}/evil.png\">";
+        var html = RenderInvoiceHtml().Replace("</body>", httpImageTag + httpsImageTag + "</body>");
+        var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: false, defaultValue: false));
+
+        // Act
+        await controller.GeneratePdf(html);
+
+        // Assert
+        logSpy.Messages.Should().Contain(message => message.Contains($"{ProbeHost}:80"),
+            "the plain-http reference must reach the deny proxy as a SOCKS5 domain name on port 80 - a name the " +
+            "renderer could not have resolved itself");
+        logSpy.Messages.Should().Contain(message => message.Contains($"{ProbeHost}:443"),
+            "the https reference must reach the deny proxy as a SOCKS5 domain name on port 443 too");
     }
 
     private static string RenderInvoiceHtml()

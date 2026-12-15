@@ -9,8 +9,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
-/// <summary>A SOCKS5 proxy that resolves the requested target and relays the connection only if every
-/// candidate address is public - backs the invoice PDF renderer when <c>AllowExternalResources</c> is on.</summary>
+/// <summary>A SOCKS5 proxy that resolves the requested target and relays the connection through the first
+/// resolved address that isn't loopback/private/link-local/metadata/multicast - backs the invoice PDF
+/// renderer when <c>AllowExternalResources</c> is on.</summary>
 internal static partial class LocalFilteringProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);

@@ -129,10 +129,12 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<PurchasedProductIndexationSettingChangedEventHandler>();
 
             serviceCollection.AddSingleton(typeof(IConverter), new SynchronizedConverter(new PdfTools()));
-            serviceCollection.AddOptions<HtmlToPdfOptions>().Configure<IConfiguration>((opts, config) =>
-            {
-                config.GetSection("HtmlToPdf").Bind(opts);
-            });
+            serviceCollection.AddOptions<HtmlToPdfOptions>()
+                .Configure<IConfiguration>((opts, config) =>
+                {
+                    config.GetSection("HtmlToPdf").Bind(opts);
+                })
+                .Validate(opts => opts.ConversionTimeout > TimeSpan.Zero, "HtmlToPdf:ConversionTimeout must be a positive timeout.");
 
             serviceCollection.AddTransient<IIndexedCustomerOrderSearchService, IndexedCustomerOrderSearchService>();
 

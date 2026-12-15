@@ -10,6 +10,9 @@ using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
+// See InvoicePdfGenerationTests for why this class joins the same collection - it reassigns LocalFilteringProxy's
+// static _logger, which InvoicePdfLogoRenderingTests also does through the same proxy.
+[Collection("InvoicePdfPipeline")]
 public class LocalFilteringProxyTests
 {
     [Fact]

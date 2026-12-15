@@ -13,6 +13,11 @@ using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
+// Every class that touches GeneratePdf's shared static _conversionGate, or LocalDenyProxy/LocalFilteringProxy's
+// static _logger, must join this collection: xUnit runs different collections in parallel by default, and one
+// class's test reassigning or holding that static state would make another class's assertion pass or fail for
+// the wrong reason.
+[Collection("InvoicePdfPipeline")]
 public class InvoicePdfGenerationTests
 {
     private const string MaliciousHtmlContent =
@@ -147,7 +152,8 @@ public class InvoicePdfGenerationTests
         var firstOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromSeconds(5) };
         var firstController = CreateController(firstConverterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), firstOptions);
         var firstCall = firstController.GeneratePdf(MaliciousHtmlContent);
-        firstConversionStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        firstConversionStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)
+            .Should().BeTrue("the first conversion must actually have started for this test to prove anything");
 
         var secondConverterMock = new Mock<IConverter>();
         var secondOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromMilliseconds(50) };
@@ -164,5 +170,50 @@ public class InvoicePdfGenerationTests
 
         releaseFirstConversion.Set();
         await firstCall;
+    }
+
+    [Fact]
+    public async Task GeneratePdf_WhenFirstCallerTimesOutButConversionKeepsRunning_GateStaysHeldForASecondCaller()
+    {
+        // Arrange: the first caller's own wait gives up quickly, but its mocked conversion - like a stuck
+        // native call would - keeps running in the background until the test releases it below. The shared
+        // gate must stay held until that conversion actually finishes, not just until the first caller stops
+        // waiting for it, or a second caller would wrongly get a turn while the converter is still busy.
+        using var firstConversionStarted = new ManualResetEventSlim(initialState: false);
+        using var releaseFirstConversion = new ManualResetEventSlim(initialState: false);
+        var firstConverterMock = new Mock<IConverter>();
+        firstConverterMock
+            .Setup(x => x.Convert(It.IsAny<IDocument>()))
+            .Returns(() =>
+            {
+                firstConversionStarted.Set();
+                releaseFirstConversion.Wait(TimeSpan.FromSeconds(5));
+                return [];
+            });
+        var firstOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromMilliseconds(50) };
+        var firstController = CreateController(firstConverterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), firstOptions);
+
+        var firstAct = () => firstController.GeneratePdf(MaliciousHtmlContent);
+        await firstAct.Should().ThrowAsync<TimeoutException>(
+            "the first caller's own wait must not outlive its configured timeout, even though its conversion keeps running");
+        firstConversionStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)
+            .Should().BeTrue("the first conversion must actually have started for this test to prove anything");
+
+        var secondConverterMock = new Mock<IConverter>();
+        var secondOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromMilliseconds(50) };
+        var secondController = CreateController(secondConverterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), secondOptions);
+
+        // Act
+        var secondAct = () => secondController.GeneratePdf(MaliciousHtmlContent);
+
+        // Assert
+        await secondAct.Should().ThrowAsync<TimeoutException>(
+            "the gate must still be held by the first, still-running conversion, so a second caller cannot get a turn either");
+        secondConverterMock.Verify(x => x.Convert(It.IsAny<IDocument>()), Times.Never,
+            "a second caller must never reach the shared converter while the first conversion still occupies it, " +
+            "even though the first caller already gave up waiting for its own turn");
+
+        releaseFirstConversion.Set();
+        await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
     }
 }

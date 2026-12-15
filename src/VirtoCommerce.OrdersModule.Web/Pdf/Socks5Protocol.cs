@@ -114,8 +114,13 @@ internal static class Socks5Protocol
         }
 
         var domainLength = lengthBuffer[0];
+        if (domainLength == 0)
+        {
+            return null;
+        }
+
         var domainBytes = new byte[domainLength];
-        if (domainLength > 0 && !await ReadExactAsync(stream, domainBytes, token))
+        if (!await ReadExactAsync(stream, domainBytes, token))
         {
             return null;
         }
