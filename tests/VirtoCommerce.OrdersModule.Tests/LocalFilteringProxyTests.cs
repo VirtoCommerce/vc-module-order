@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -11,164 +10,66 @@ using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
-public partial class LocalFilteringProxyTests
+public class LocalFilteringProxyTests
 {
-    [GeneratedRegex("(?im)^Connection:")]
-    private static partial Regex ConnectionHeaderPattern();
-
     [Fact]
-    public void BuildForwardableHead_RewritesConnectionHeaderAndDropsProxyConnection()
-    {
-        // Arrange
-        var requestText =
-            "GET /logo.png HTTP/1.1\r\n" +
-            "Host: example.com\r\n" +
-            "Connection: keep-alive\r\n" +
-            "Proxy-Connection: keep-alive\r\n" +
-            "Accept: image/png\r\n" +
-            "\r\n";
-        var rawHead = Encoding.ASCII.GetBytes(requestText);
-        var lines = requestText.Split("\r\n", System.StringSplitOptions.RemoveEmptyEntries);
-
-        // Act
-        var forwardHead = LocalFilteringProxy.BuildForwardableHead(rawHead, rawHead.Length, lines);
-
-        // Assert
-        var forwardText = Encoding.ASCII.GetString(forwardHead);
-        forwardText.Should().Contain("Connection: close", "the origin must close once it has answered, instead of waiting to be reused");
-        forwardText.Should().NotContain("Proxy-Connection", "a stale Proxy-Connection header must not survive into the forwarded request");
-        ConnectionHeaderPattern().Count(forwardText).Should().Be(1, "the original Connection header must be replaced, not duplicated");
-        forwardText.Should().StartWith("GET /logo.png HTTP/1.1\r\n", "the request line itself must be forwarded unchanged");
-        forwardText.Should().Contain("Host: example.com\r\n", "unrelated headers must be forwarded unchanged");
-    }
-
-    [Fact]
-    public void BuildForwardableHead_PreservesAlreadyBufferedBodyBytes()
-    {
-        // Arrange
-        var headerText = "POST /submit HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n";
-        var bodyText = "field=value";
-        var rawHead = Encoding.ASCII.GetBytes(headerText + bodyText);
-        var lines = headerText.Split("\r\n", System.StringSplitOptions.RemoveEmptyEntries);
-
-        // Act
-        var forwardHead = LocalFilteringProxy.BuildForwardableHead(rawHead, Encoding.ASCII.GetByteCount(headerText), lines);
-
-        // Assert
-        Encoding.ASCII.GetString(forwardHead).Should().EndWith(bodyText, "body bytes already read alongside the headers must still reach the origin");
-    }
-
-    [Fact]
-    public async Task Connect_ToLoopbackTarget_IsDeniedWith403()
+    public async Task Connect_ToLoopbackTarget_IsDeniedWithConnectionNotAllowed()
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var addressParts = LocalFilteringProxy.Address.Split(':');
-        using var client = new TcpClient();
-        await client.ConnectAsync(addressParts[0], int.Parse(addressParts[1]), cancellationToken);
-        var stream = client.GetStream();
-        var request = Encoding.ASCII.GetBytes("CONNECT 127.0.0.1:9999 HTTP/1.1\r\nHost: 127.0.0.1:9999\r\n\r\n");
 
         // Act
-        await stream.WriteAsync(request, cancellationToken);
-        var buffer = new byte[256];
-        var read = await stream.ReadAsync(buffer, cancellationToken);
-        var response = Encoding.ASCII.GetString(buffer, 0, read);
+        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "127.0.0.1:9999", cancellationToken);
 
         // Assert
-        response.Should().StartWith("HTTP/1.1 403 Forbidden",
+        reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
             "a loopback target must be denied even when AllowExternalResources is on, the same as any other blocked address");
     }
 
     [Fact]
-    public async Task Connect_ToUnspecifiedIPv6Target_IsDeniedWith403()
+    public async Task Connect_ToUnspecifiedIPv6Target_IsDeniedWithConnectionNotAllowed()
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var addressParts = LocalFilteringProxy.Address.Split(':');
-        using var client = new TcpClient();
-        await client.ConnectAsync(addressParts[0], int.Parse(addressParts[1]), cancellationToken);
-        var stream = client.GetStream();
-        var request = Encoding.ASCII.GetBytes("CONNECT [::]:9999 HTTP/1.1\r\nHost: [::]:9999\r\n\r\n");
 
         // Act
-        await stream.WriteAsync(request, cancellationToken);
-        var buffer = new byte[256];
-        var read = await stream.ReadAsync(buffer, cancellationToken);
-        var response = Encoding.ASCII.GetString(buffer, 0, read);
+        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "[::]:9999", cancellationToken);
 
         // Assert
-        response.Should().StartWith("HTTP/1.1 403 Forbidden",
+        reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
             "the IPv6 unspecified address must be denied the same as a loopback target, since connecting to it reaches loopback on a typical Linux deployment");
     }
 
     [Fact]
-    public async Task Connect_ToAllowedTarget_TunnelsRequestAndRelaysResponse()
+    public async Task Connect_ToAllowedTarget_TunnelsBytesAndRelaysResponse()
     {
         // Arrange: a throwaway listener running the real HandleAsync with a permissive predicate, so the relay
-        // itself (never exercised by the other tests here, which all target blocked/malformed addresses) actually runs.
+        // itself (never exercised by the other tests here, which all target blocked addresses) actually runs.
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var upstream = RecordingHttpServer.Start();
         using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
         proxyListener.Start();
-        var proxyPort = ((IPEndPoint)proxyListener.LocalEndpoint).Port;
+        var proxyAddress = $"socks5://127.0.0.1:{((IPEndPoint)proxyListener.LocalEndpoint).Port}";
         var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
 
-        using var client = new TcpClient();
-        await client.ConnectAsync(IPAddress.Loopback, proxyPort, cancellationToken);
-        var stream = client.GetStream();
-        var connectRequest = Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{upstream.Port} HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\n\r\n");
+        // Act: the SOCKS5 CONNECT handshake itself proves the tunnel opens; writing/reading application
+        // bytes afterward proves the raw relay actually carries them both ways.
+        var (connectReply, client) = await ConnectAndSendSocks5RequestAsync(proxyAddress, $"127.0.0.1:{upstream.Port}", cancellationToken);
+        using (client)
+        {
+            var stream = client.GetStream();
+            var tunneledRequest = Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\n\r\n");
+            await stream.WriteAsync(tunneledRequest, cancellationToken);
+            var buffer = new byte[512];
+            var read = await stream.ReadAsync(buffer, cancellationToken);
+            var tunneledResponse = Encoding.ASCII.GetString(buffer, 0, read);
 
-        // Act
-        await stream.WriteAsync(connectRequest, cancellationToken);
-        var buffer = new byte[512];
-        var read = await stream.ReadAsync(buffer, cancellationToken);
-        var connectResponse = Encoding.ASCII.GetString(buffer, 0, read);
-
-        var tunneledRequest = Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\n\r\n");
-        await stream.WriteAsync(tunneledRequest, cancellationToken);
-        read = await stream.ReadAsync(buffer, cancellationToken);
-        var tunneledResponse = Encoding.ASCII.GetString(buffer, 0, read);
-
-        // Assert
-        connectResponse.Should().StartWith("HTTP/1.1 200 Connection Established",
-            "an allowed CONNECT target must be tunnelled, not denied");
-        tunneledResponse.Should().StartWith("HTTP/1.1 200 OK",
-            "bytes written after the CONNECT handshake must actually reach the upstream through the tunnel and relay back");
-        upstream.WasHit.Should().BeTrue("the upstream must have actually received a request through the tunnel");
-
-        await acceptTask;
-    }
-
-    [Fact]
-    public async Task PlainHttpRequest_ToAllowedTarget_IsRelayedWithConnectionRewrittenToClose()
-    {
-        // Arrange
-        var cancellationToken = TestContext.Current.CancellationToken;
-        await using var upstream = RecordingHttpServer.Start();
-        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
-        proxyListener.Start();
-        var proxyPort = ((IPEndPoint)proxyListener.LocalEndpoint).Port;
-        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
-
-        using var client = new TcpClient();
-        await client.ConnectAsync(IPAddress.Loopback, proxyPort, cancellationToken);
-        var stream = client.GetStream();
-        var request = Encoding.ASCII.GetBytes(
-            $"GET http://127.0.0.1:{upstream.Port}/logo.png HTTP/1.1\r\nHost: 127.0.0.1:{upstream.Port}\r\nConnection: keep-alive\r\n\r\n");
-
-        // Act
-        await stream.WriteAsync(request, cancellationToken);
-        var buffer = new byte[512];
-        var read = await stream.ReadAsync(buffer, cancellationToken);
-        var response = Encoding.ASCII.GetString(buffer, 0, read);
-
-        // Assert
-        response.Should().StartWith("HTTP/1.1 200 OK", "a plain HTTP request to an allowed address must be forwarded and its response relayed back");
-        upstream.WasHit.Should().BeTrue("the upstream must have actually received the forwarded request");
-        upstream.LastRequestText.Should().Contain("Connection: close",
-            "the forwarded request must have Connection rewritten to close, regardless of what the client asked for")
-            .And.NotContain("keep-alive", "the client's own Connection header must not survive into the forwarded request");
+            // Assert
+            connectReply.Should().Be(Socks5Protocol.ReplySucceeded, "an allowed CONNECT target must be tunnelled, not denied");
+            tunneledResponse.Should().StartWith("HTTP/1.1 200 OK",
+                "bytes written after the SOCKS5 handshake must actually reach the upstream through the tunnel and relay back");
+            upstream.WasHit.Should().BeTrue("the upstream must have actually received a request through the tunnel");
+        }
 
         await acceptTask;
     }
@@ -177,29 +78,6 @@ public partial class LocalFilteringProxyTests
     {
         using var client = await listener.AcceptTcpClientAsync(cancellationToken);
         await LocalFilteringProxy.HandleAsync(client, _ => false);
-    }
-
-    [Fact]
-    public async Task Connect_ToTargetWithOutOfRangePort_IsDeniedWith400()
-    {
-        // Arrange
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var addressParts = LocalFilteringProxy.Address.Split(':');
-        using var client = new TcpClient();
-        await client.ConnectAsync(addressParts[0], int.Parse(addressParts[1]), cancellationToken);
-        var stream = client.GetStream();
-        var request = Encoding.ASCII.GetBytes("CONNECT example.com:99999 HTTP/1.1\r\nHost: example.com:99999\r\n\r\n");
-
-        // Act
-        await stream.WriteAsync(request, cancellationToken);
-        var buffer = new byte[256];
-        var read = await stream.ReadAsync(buffer, cancellationToken);
-        var response = Encoding.ASCII.GetString(buffer, 0, read);
-
-        // Assert
-        response.Should().StartWith("HTTP/1.1 400 Bad Request",
-            "a port outside 0-65535 must be rejected as malformed instead of reaching TcpClient.ConnectAsync, " +
-            "which throws ArgumentOutOfRangeException for it");
     }
 
     [Theory]
@@ -230,6 +108,10 @@ public partial class LocalFilteringProxyTests
     [InlineData("::ffff:169.254.169.254")] // IPv4-mapped - what an AAAA record pointing at an IPv4 target looks like
     [InlineData("::ffff:127.0.0.1")] // IPv4-mapped loopback
     [InlineData("168.63.129.16")] // Azure host platform endpoint (WireServer/HostGAPlugin)
+    [InlineData("100.127.255.255")] // CGNAT upper edge (100.64.0.0/10)
+    [InlineData("198.19.255.255")] // benchmarking upper edge (198.18.0.0/15)
+    [InlineData("fd00::1")] // IPv6 unique local, just inside fc00::/7's upper half
+    [InlineData("fd00:ec2::254")] // shaped like a cloud provider's IPv6 metadata endpoint, inside fd00::/8
     public void IsBlockedAddress_ForInternalOrMetadataAddress_ReturnsTrue(string address)
     {
         // Arrange
@@ -247,6 +129,9 @@ public partial class LocalFilteringProxyTests
     [InlineData("1.1.1.1")]
     [InlineData("93.184.215.14")]
     [InlineData("2001:4860:4860::8888")]
+    [InlineData("100.128.0.0")] // just past the CGNAT range's upper edge
+    [InlineData("172.32.0.0")] // just past the class-B-private range's upper edge
+    [InlineData("198.20.0.0")] // just past the benchmarking range's upper edge
     public void IsBlockedAddress_ForPubliclyRoutableAddress_ReturnsFalse(string address)
     {
         // Arrange

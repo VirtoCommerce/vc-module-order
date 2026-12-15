@@ -1,89 +1,24 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
 
+/// <summary>A SOCKS5 proxy that resolves the requested target and relays the connection only if every
+/// candidate address is public - backs the invoice PDF renderer when <c>AllowExternalResources</c> is on.</summary>
 internal static class LocalFilteringProxy
 {
     private static readonly TimeSpan SetupStepTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RelayTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan MaxRelayDuration = TimeSpan.FromMinutes(2);
-    private const int MaxRequestHeadBytes = 16 * 1024;
-
-    private static readonly byte[] _badRequestResponse =
-        Encoding.ASCII.GetBytes("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-
-    private static readonly byte[] _forbiddenResponse =
-        Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-
-    private static readonly byte[] _badGatewayResponse =
-        Encoding.ASCII.GetBytes("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-
-    private static readonly byte[] _connectionEstablishedResponse =
-        Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
-
-    private static readonly byte[] _headerTerminator = "\r\n\r\n"u8.ToArray();
 
     private static string _address;
     private static readonly Lock _startLock = new();
 
-    public static string Address
-    {
-        get
-        {
-            // Not a Lazy<T>: with a value factory, Lazy caches a failed StartListener() forever.
-            // A plain double-checked lock retries on the next call instead.
-            if (_address != null)
-            {
-                return _address;
-            }
-
-            lock (_startLock)
-            {
-                return _address ??= StartListener();
-            }
-        }
-    }
-
-    private static string StartListener()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-        _ = Task.Run(() => AcceptLoopAsync(listener));
-
-        return $"127.0.0.1:{port}";
-    }
-
-    private static async Task AcceptLoopAsync(TcpListener listener)
-    {
-        while (true)
-        {
-            TcpClient client;
-            try
-            {
-                client = await listener.AcceptTcpClientAsync();
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-            catch (SocketException)
-            {
-                // Transient (e.g. EMFILE/ECONNABORTED) - the listener itself is still usable, so keep accepting.
-                continue;
-            }
-
-            _ = HandleAsync(client);
-        }
-    }
+    public static string Address => LocalProxyListener.StartListener(ref _address, _startLock, client => HandleAsync(client));
 
     /// <summary>
     /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
@@ -100,27 +35,35 @@ internal static class LocalFilteringProxy
                 client.NoDelay = true;
                 var clientStream = client.GetStream();
 
-                ProxyRequestHead head;
-                using (var headCts = new CancellationTokenSource(SetupStepTimeout))
+                Socks5Request request;
+                using (var setupCts = new CancellationTokenSource(SetupStepTimeout))
                 {
-                    head = await ReadRequestHeadAsync(clientStream, headCts.Token);
+                    if (!await Socks5Protocol.ReadGreetingAsync(clientStream, setupCts.Token))
+                    {
+                        return;
+                    }
+
+                    await Socks5Protocol.WriteNoAuthReplyAsync(clientStream, setupCts.Token);
+                    request = await Socks5Protocol.ReadConnectRequestAsync(clientStream, setupCts.Token);
                 }
 
-                if (head == null)
+                if (request == null)
                 {
-                    await WriteResponseAsync(clientStream, _badRequestResponse);
+                    using var malformedCts = new CancellationTokenSource(SetupStepTimeout);
+                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure, malformedCts.Token);
                     return;
                 }
 
                 IPAddress targetAddress;
                 using (var resolveCts = new CancellationTokenSource(SetupStepTimeout))
                 {
-                    targetAddress = await ResolveAllowedAddressAsync(head.Host, isBlockedAddress, resolveCts.Token);
+                    targetAddress = await ResolveAllowedAddressAsync(request, isBlockedAddress, resolveCts.Token);
                 }
 
                 if (targetAddress == null)
                 {
-                    await WriteResponseAsync(clientStream, _forbiddenResponse);
+                    using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
+                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
                     return;
                 }
 
@@ -128,32 +71,33 @@ internal static class LocalFilteringProxy
                 try
                 {
                     using var connectCts = new CancellationTokenSource(SetupStepTimeout);
-                    await upstreamClient.ConnectAsync(targetAddress, head.Port, connectCts.Token);
+                    await upstreamClient.ConnectAsync(targetAddress, request.Port, connectCts.Token);
                 }
                 catch (Exception ex) when (ex is SocketException or OperationCanceledException)
                 {
-                    await WriteResponseAsync(clientStream, _badGatewayResponse);
+                    using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
+                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);
                     return;
                 }
 
                 var upstreamStream = upstreamClient.GetStream();
 
-                if (head.IsConnect)
+                using (var successCts = new CancellationTokenSource(SetupStepTimeout))
                 {
-                    await WriteResponseAsync(clientStream, _connectionEstablishedResponse);
+                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplySucceeded, successCts.Token);
                 }
-                else
-                {
-                    await upstreamStream.WriteAsync(head.ForwardHead);
-                    await upstreamStream.FlushAsync();
-                }
+                using var absoluteTimeout = new CancellationTokenSource(MaxRelayDuration);
+                using var relayTimeout = CancellationTokenSource.CreateLinkedTokenSource(absoluteTimeout.Token);
+                relayTimeout.CancelAfter(RelayTimeout);
 
-                using var idleTimeout = new IdleRelayTimeout(RelayTimeout, MaxRelayDuration);
-                var relayTasks = head.IsConnect
-                    ? new[] { RelayAsync(clientStream, upstreamStream, idleTimeout), RelayAsync(upstreamStream, clientStream, idleTimeout) }
-                    : new[] { RelayAsync(upstreamStream, clientStream, idleTimeout) };
+                Task[] relayTasks =
+                [
+                    RelayAsync(clientStream, upstreamStream, relayTimeout),
+                    RelayAsync(upstreamStream, clientStream, relayTimeout),
+                ];
                 await Task.WhenAny(relayTasks);
-                idleTimeout.Stop();
+                await relayTimeout.CancelAsync();
+                await Task.WhenAll(relayTasks);
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
             {
@@ -162,226 +106,36 @@ internal static class LocalFilteringProxy
         }
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, byte[] response)
-    {
-        try
-        {
-            await stream.WriteAsync(response);
-            await stream.FlushAsync();
-        }
-        catch (Exception ex) when (ex is IOException or SocketException)
-        {
-            // Denied/failed either way: the renderer dropped the connection before or after reading the response.
-        }
-    }
-
-    private static async Task RelayAsync(NetworkStream from, NetworkStream to, IdleRelayTimeout idleTimeout)
+    private static async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationTokenSource relayTimeout)
     {
         var buffer = new byte[81920];
         try
         {
             int read;
-            while ((read = await from.ReadAsync(buffer, idleTimeout.Token)) > 0)
+            while ((read = await from.ReadAsync(buffer, relayTimeout.Token)) > 0)
             {
-                await to.WriteAsync(buffer.AsMemory(0, read), idleTimeout.Token);
-                idleTimeout.NoteActivity();
+                await to.WriteAsync(buffer.AsMemory(0, read), relayTimeout.Token);
+                relayTimeout.CancelAfter(RelayTimeout);
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
         {
-            // The other direction's relay (or the idle timeout) already ended the connection.
+            // The other direction's relay (or the idle/absolute timeout) already ended the connection.
         }
     }
 
-    private sealed class IdleRelayTimeout : IDisposable
-    {
-        private readonly TimeSpan _idleTimeout;
-        private readonly TimeSpan _maxDuration;
-        private readonly long _startTicks = Environment.TickCount64;
-        private readonly CancellationTokenSource _cts = new();
-        private long _lastActivityTicks = Environment.TickCount64;
-
-        public IdleRelayTimeout(TimeSpan idleTimeout, TimeSpan maxDuration)
-        {
-            _idleTimeout = idleTimeout;
-            _maxDuration = maxDuration;
-            _ = WatchAsync();
-        }
-
-        public CancellationToken Token => _cts.Token;
-
-        public void NoteActivity() => Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
-
-        /// <summary>Ends the watch promptly once the relay itself is done, instead of waiting out the idle window.</summary>
-        public void Stop() => _cts.Cancel();
-
-        private async Task WatchAsync()
-        {
-            try
-            {
-                while (true)
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(1), _cts.Token);
-                    var idleFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks));
-                    var runningFor = TimeSpan.FromMilliseconds(Environment.TickCount64 - _startTicks);
-                    if (idleFor >= _idleTimeout || runningFor >= _maxDuration)
-                    {
-                        await _cts.CancelAsync();
-                        return;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
-            {
-                // The relay finished (or was stopped) before the idle timeout fired.
-            }
-        }
-
-        public void Dispose()
-        {
-            Stop();
-            _cts.Dispose();
-        }
-    }
-
-    private static async Task<ProxyRequestHead> ReadRequestHeadAsync(NetworkStream stream, CancellationToken token)
-    {
-        using var buffer = new MemoryStream();
-        var readBuffer = new byte[4096];
-        int terminatorIndex;
-
-        while ((terminatorIndex = IndexOfHeaderTerminator(buffer)) < 0)
-        {
-            if (buffer.Length >= MaxRequestHeadBytes)
-            {
-                return null;
-            }
-
-            var read = await stream.ReadAsync(readBuffer, token);
-            if (read == 0)
-            {
-                return null;
-            }
-
-            buffer.Write(readBuffer, 0, read);
-        }
-
-        var rawHead = buffer.ToArray();
-        var headText = Encoding.ASCII.GetString(rawHead, 0, terminatorIndex + 4);
-        var lines = headText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0)
-        {
-            return null;
-        }
-
-        var requestLineParts = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (requestLineParts.Length < 2)
-        {
-            return null;
-        }
-
-        var method = requestLineParts[0];
-        var target = requestLineParts[1];
-
-        if (string.Equals(method, "CONNECT", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!TryParseConnectTarget(target, out var connectHost, out var connectPort))
-            {
-                return null;
-            }
-
-            return new ProxyRequestHead(connectHost, connectPort, isConnect: true, rawHead);
-        }
-
-        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) || !IsValidPort(uri.Port))
-        {
-            return null;
-        }
-
-        var forwardHead = BuildForwardableHead(rawHead, terminatorIndex + 4, lines);
-        return new ProxyRequestHead(uri.Host, uri.Port, isConnect: false, forwardHead);
-    }
-
-    internal static byte[] BuildForwardableHead(byte[] rawHead, int headerEndIndex, string[] lines)
-    {
-        var forwardLines = new List<string>(lines.Length + 1) { lines[0] };
-        for (var i = 1; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            if (line.StartsWith("Connection:", StringComparison.OrdinalIgnoreCase) ||
-                line.StartsWith("Proxy-Connection:", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            forwardLines.Add(line);
-        }
-
-        forwardLines.Add("Connection: close");
-
-        var headerBytes = Encoding.ASCII.GetBytes(string.Join("\r\n", forwardLines) + "\r\n\r\n");
-        var bodyLength = rawHead.Length - headerEndIndex;
-        if (bodyLength <= 0)
-        {
-            return headerBytes;
-        }
-
-        var result = new byte[headerBytes.Length + bodyLength];
-        Buffer.BlockCopy(headerBytes, 0, result, 0, headerBytes.Length);
-        Buffer.BlockCopy(rawHead, headerEndIndex, result, headerBytes.Length, bodyLength);
-        return result;
-    }
-
-    private const int ClosingBracketAndColonLength = 2; // "]:"
-
-    private static bool TryParseConnectTarget(string target, out string host, out int port)
-    {
-        host = null;
-        port = 0;
-
-        if (target.StartsWith('['))
-        {
-            var closingBracketIndex = target.IndexOf(']');
-            var portIndex = closingBracketIndex + ClosingBracketAndColonLength;
-            if (closingBracketIndex < 0 || portIndex >= target.Length || target[closingBracketIndex + 1] != ':')
-            {
-                return false;
-            }
-
-            host = target[..(closingBracketIndex + 1)];
-            return int.TryParse(target.AsSpan(portIndex), out port) && IsValidPort(port);
-        }
-
-        var lastColonIndex = target.LastIndexOf(':');
-        if (lastColonIndex < 0)
-        {
-            return false;
-        }
-
-        host = target[..lastColonIndex];
-        return int.TryParse(target.AsSpan(lastColonIndex + 1), out port) && IsValidPort(port);
-    }
-
-    private static bool IsValidPort(int port) => port is >= IPEndPoint.MinPort and <= IPEndPoint.MaxPort;
-
-    private static int IndexOfHeaderTerminator(MemoryStream buffer)
-    {
-        var data = new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length);
-        return data.IndexOf(_headerTerminator);
-    }
-
-    private static async Task<IPAddress> ResolveAllowedAddressAsync(string host, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
+    private static async Task<IPAddress> ResolveAllowedAddressAsync(Socks5Request request, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
     {
         IPAddress[] addresses;
-        if (IPAddress.TryParse(host, out var literal))
+        if (request.Address != null)
         {
-            addresses = [literal];
+            addresses = [request.Address];
         }
         else
         {
             try
             {
-                addresses = await Dns.GetHostAddressesAsync(host, token);
+                addresses = await Dns.GetHostAddressesAsync(request.DomainName, token);
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException)
             {
@@ -531,8 +285,10 @@ internal static class LocalFilteringProxy
         return Array.Exists(_blockedIPv6BytePredicates, predicate => predicate(bytes));
     }
 
+    // IPv6Any ("::") is not checked here: its first 12 bytes are already all zero, so it's caught by
+    // IsIPv4Compatible's ::a.b.c.d/96 prefix check below - a separate check here would be dead code.
     private static bool IsBlockedIPv6SystemProperty(IPAddress address) =>
-        address.Equals(IPAddress.IPv6Any) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast;
+        address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast;
 
     private static bool IsUniqueLocal(byte[] bytes) => (bytes[0] & UniqueLocalMask) == UniqueLocalPrefix;
 
@@ -550,12 +306,4 @@ internal static class LocalFilteringProxy
 
     private static bool IsIPv4Translated(byte[] bytes) =>
         new ReadOnlySpan<byte>(bytes, 0, Ipv4TranslatedPrefixLength).SequenceEqual(_ipv4TranslatedPrefix);
-
-    private sealed class ProxyRequestHead(string host, int port, bool isConnect, byte[] rawHead)
-    {
-        public string Host { get; } = host;
-        public int Port { get; } = port;
-        public bool IsConnect { get; } = isConnect;
-        public byte[] ForwardHead { get; } = rawHead;
-    }
 }

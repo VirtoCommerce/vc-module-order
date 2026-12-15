@@ -8,7 +8,6 @@ using Moq;
 using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Web.Pdf;
-using VirtoCommerce.Platform.Core.Settings;
 using Xunit;
 using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
 
@@ -37,17 +36,16 @@ public class InvoicePdfGenerationTests
         var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: null, defaultValue: descriptor.DefaultValue));
 
         // Act
-        await controller.Generate(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent);
 
         // Assert
         capturedDocument.Should().NotBeNull();
         var objectSettings = capturedDocument.Objects[0];
         objectSettings.HtmlContent.Should().Be(MaliciousHtmlContent,
-            "the document is never rewritten - including its doctype - the deny-everything proxy below is " +
-            "what stops the renderer from ever reaching an external/local reference, whatever tag or CSS " +
-            "construct carries it");
+            "the document is never rewritten - the deny-everything proxy below is what stops the renderer " +
+            "from ever reaching an external/local reference, whatever tag or CSS construct carries it");
         objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access must stay blocked to prevent file disclosure");
-        objectSettings.WebSettings.LoadImages.Should().BeTrue("images must stay loadable so the shipped template's embedded data: URI logo still renders; SSRF protection comes from denying the request at the proxy, not from blocking images outright");
+        objectSettings.WebSettings.LoadImages.Should().NotBe(false, "images must stay loadable so the shipped template's embedded data: URI logo still renders; SSRF protection comes from denying the request at the proxy, not from blocking images outright - left unset here on purpose, since the renderer's own default is to load them");
         objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution must stay disabled to reduce script-based SSRF/exfiltration");
         objectSettings.LoadSettings.Proxy.Should().Be(LocalDenyProxy.Address,
             "every outbound request must be routed through the deny-everything proxy by default, not the filtering proxy, a dead address or no proxy at all");
@@ -67,12 +65,12 @@ public class InvoicePdfGenerationTests
         var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: true, defaultValue: false));
 
         // Act
-        await controller.Generate(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent);
 
         // Assert
         var objectSettings = capturedDocument.Objects[0];
         objectSettings.HtmlContent.Should().Be(MaliciousHtmlContent, "the document is never rewritten regardless of this setting");
-        objectSettings.WebSettings.LoadImages.Should().BeTrue("images stay loadable regardless of this setting - it only gates the network proxy below");
+        objectSettings.WebSettings.LoadImages.Should().NotBe(false, "images stay loadable regardless of this setting - it only gates the network proxy below");
         objectSettings.LoadSettings.BlockLocalFileAccess.Should().BeTrue("local file access is never configurable and must stay blocked regardless of the network switch");
         objectSettings.WebSettings.EnableJavascript.Should().BeFalse("JavaScript execution is never configurable and must stay disabled regardless of the network switch");
         objectSettings.LoadSettings.Proxy.Should().Be(LocalFilteringProxy.Address,
@@ -93,7 +91,7 @@ public class InvoicePdfGenerationTests
         var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: true));
 
         // Act
-        await controller.Generate(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent);
 
         // Assert
         var objectSettings = capturedDocument.Objects[0];
@@ -104,13 +102,15 @@ public class InvoicePdfGenerationTests
     [Fact]
     public async Task GeneratePdf_WhenConversionExceedsConfiguredTimeout_ThrowsTimeoutException()
     {
-        // Arrange
+        // Arrange: a ManualResetEventSlim instead of Thread.Sleep - the mocked conversion blocks until the
+        // assertions below release it, so nothing keeps running once the test ends, deterministically.
+        using var releaseConversion = new ManualResetEventSlim(initialState: false);
         var converterMock = new Mock<IConverter>();
         converterMock
             .Setup(x => x.Convert(It.IsAny<IDocument>()))
             .Returns(() =>
             {
-                Thread.Sleep(TimeSpan.FromMilliseconds(500));
+                releaseConversion.Wait(TimeSpan.FromSeconds(5));
                 return [];
             });
 
@@ -118,19 +118,49 @@ public class InvoicePdfGenerationTests
         var controller = CreateController(converterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), options);
 
         // Act
-        var act = () => controller.Generate(MaliciousHtmlContent);
+        var act = () => controller.GeneratePdf(MaliciousHtmlContent);
 
         // Assert
         await act.Should().ThrowAsync<TimeoutException>(
             "a stuck conversion must not hang the request forever, since the converter is shared across the whole application");
+        releaseConversion.Set();
     }
 
-    private static ISettingsManager CreateSettingsManager(bool? storedValue, object defaultValue)
+    [Fact]
+    public async Task GeneratePdf_WhenAnotherConversionHoldsTheSharedGate_TimesOutWithoutReachingTheConverter()
     {
-        var settingsManagerMock = new Mock<ISettingsManager>();
-        settingsManagerMock
-            .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources.Name, null, null))
-            .ReturnsAsync(new ObjectSettingEntry { Value = storedValue, DefaultValue = defaultValue });
-        return settingsManagerMock.Object;
+        // Arrange: occupy the shared conversion gate with a slow first call, then prove a second, short-timeout
+        // call fails before ever reaching its own converter - it must not sit queued behind the first one.
+        using var firstConversionStarted = new ManualResetEventSlim(initialState: false);
+        using var releaseFirstConversion = new ManualResetEventSlim(initialState: false);
+        var firstConverterMock = new Mock<IConverter>();
+        firstConverterMock
+            .Setup(x => x.Convert(It.IsAny<IDocument>()))
+            .Returns(() =>
+            {
+                firstConversionStarted.Set();
+                releaseFirstConversion.Wait(TimeSpan.FromSeconds(5));
+                return [];
+            });
+        var firstOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromSeconds(5) };
+        var firstController = CreateController(firstConverterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), firstOptions);
+        var firstCall = firstController.GeneratePdf(MaliciousHtmlContent);
+        firstConversionStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var secondConverterMock = new Mock<IConverter>();
+        var secondOptions = new HtmlToPdfOptions { ConversionTimeout = TimeSpan.FromMilliseconds(50) };
+        var secondController = CreateController(secondConverterMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), secondOptions);
+
+        // Act
+        var act = () => secondController.GeneratePdf(MaliciousHtmlContent);
+
+        // Assert
+        await act.Should().ThrowAsync<TimeoutException>(
+            "a caller that cannot get a turn within its own timeout must fail immediately, not wait queued behind another conversion");
+        secondConverterMock.Verify(x => x.Convert(It.IsAny<IDocument>()), Times.Never,
+            "a timed-out caller must never reach the shared converter at all - it never gets a turn to call Convert");
+
+        releaseFirstConversion.Set();
+        await firstCall;
     }
 }
