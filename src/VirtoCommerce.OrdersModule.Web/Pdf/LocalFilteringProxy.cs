@@ -78,7 +78,10 @@ internal static partial class LocalFilteringProxy
 
                 if (targetAddress == null)
                 {
-                    LogDeniedByPolicy(_logger, request.ToString());
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        LogDeniedByPolicy(_logger, request.ToString());
+                    }
 
                     using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
@@ -93,7 +96,10 @@ internal static partial class LocalFilteringProxy
                 }
                 catch (Exception ex) when (ex is SocketException or OperationCanceledException)
                 {
-                    LogHostUnreachable(_logger, ex, request.ToString());
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        LogHostUnreachable(_logger, ex, request.ToString());
+                    }
 
                     using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);

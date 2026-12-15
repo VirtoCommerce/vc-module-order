@@ -43,7 +43,10 @@ internal static partial class LocalDenyProxy
                 await Socks5Protocol.WriteNoAuthReplyAsync(stream, setupCts.Token);
                 var request = await Socks5Protocol.ReadConnectRequestAsync(stream, setupCts.Token);
 
-                LogDenied(_logger, request?.ToString() ?? "(malformed request)");
+                if (_logger.IsEnabled(LogLevel.Information))
+                {
+                    LogDenied(_logger, request?.ToString() ?? "(malformed request)");
+                }
 
                 await Socks5Protocol.WriteReplyAsync(stream, Socks5Protocol.ReplyConnectionNotAllowed, setupCts.Token);
             }
