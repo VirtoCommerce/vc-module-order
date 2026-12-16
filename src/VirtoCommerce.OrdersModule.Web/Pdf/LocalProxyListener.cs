@@ -33,7 +33,17 @@ internal static class LocalProxyListener
     private static string Start(Func<TcpClient, Task> handleConnection, ILogger logger)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
+
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException ex)
+        {
+            logger.LogError(ex, "Could not start the loopback SOCKS5 listener for the invoice PDF renderer proxy.");
+            throw;
+        }
+
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
         using (ExecutionContext.SuppressFlow())
