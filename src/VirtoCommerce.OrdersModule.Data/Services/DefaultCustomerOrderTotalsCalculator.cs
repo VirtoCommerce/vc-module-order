@@ -228,22 +228,33 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             var quantity = Math.Max(1, lineItem.Quantity);
             var currency = _currencyService.GetAllCurrenciesAsync().GetAwaiter().GetResult().First(c => c.Code == lineItem.Currency);
 
-            lineItem.ListTotal = lineItem.Price * quantity;
-            lineItem.PlacedPrice = lineItem.Price - lineItem.DiscountAmount;
-            lineItem.DiscountTotal = currency.RoundingPolicy.RoundMoney(lineItem.DiscountAmount * quantity, currency);
-            lineItem.ExtendedPrice = lineItem.ListTotal - lineItem.DiscountTotal;
-
             var taxFactor = 1 + lineItem.TaxPercentRate;
 
-            lineItem.PriceWithTax = lineItem.Price * taxFactor;
-            lineItem.ListTotalWithTax = lineItem.ListTotal * taxFactor;
+            // The unit price is rounded once, as the catalog and the cart show it, and each line total is that price
+            // times the quantity; the line discount and tax are the remainders, so unit price x quantity = line,
+            // ListTotal - DiscountTotal = ExtendedPrice and ExtendedPrice + tax = ExtendedPriceWithTax (VCST-6824).
+            // Price and DiscountAmount keep the precision of the price list and the promotions,
+            // so a recalculation gives the same result.
+            var price = RoundMoney(lineItem.Price, currency);
+            lineItem.PlacedPrice = RoundMoney(lineItem.Price - lineItem.DiscountAmount, currency);
+            lineItem.ListTotal = price * quantity;
+            lineItem.ExtendedPrice = lineItem.PlacedPrice * quantity;
+            lineItem.DiscountTotal = lineItem.ListTotal - lineItem.ExtendedPrice;
+
+            lineItem.PriceWithTax = price * taxFactor;
             lineItem.PlacedPriceWithTax = lineItem.PlacedPrice * taxFactor;
-            lineItem.ExtendedPriceWithTax = lineItem.ExtendedPrice * taxFactor;
             lineItem.DiscountAmountWithTax = lineItem.DiscountAmount * taxFactor;
-            lineItem.DiscountTotalWithTax = lineItem.DiscountTotal * taxFactor;
+            lineItem.ListTotalWithTax = RoundMoney(lineItem.ListTotal * taxFactor, currency);
+            lineItem.ExtendedPriceWithTax = RoundMoney(lineItem.ExtendedPrice * taxFactor, currency);
+            lineItem.DiscountTotalWithTax = lineItem.ListTotalWithTax - lineItem.ExtendedPriceWithTax;
             lineItem.FeeWithTax = lineItem.Fee * taxFactor;
 
-            lineItem.TaxTotal = lineItem.ExtendedPrice * lineItem.TaxPercentRate;
+            lineItem.TaxTotal = lineItem.ExtendedPriceWithTax - lineItem.ExtendedPrice;
+        }
+
+        protected virtual decimal RoundMoney(decimal amount, Currency currency)
+        {
+            return currency.RoundingPolicy.RoundMoney(amount, currency);
         }
 
         private static CustomerOrder AddCustomerOrderByCurrency(Dictionary<string, CustomerOrder> orderByCurrency, string currencyCode)
