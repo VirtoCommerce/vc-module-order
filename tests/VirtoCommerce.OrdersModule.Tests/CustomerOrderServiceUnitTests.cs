@@ -14,6 +14,7 @@ using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Events;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
 using VirtoCommerce.OrdersModule.Data.Services;
@@ -160,6 +161,22 @@ namespace VirtoCommerce.OrdersModule.Tests
                 Times.Once);
         }
 
+
+        [Fact]
+        public async Task SaveChangesAsync_ExpiresThePurchasedProductLinesOfTheOrdersCustomerAndOrganization()
+        {
+            var order = new CustomerOrder { Id = Guid.NewGuid().ToString(), CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() };
+            var customerToken = PurchasedProductLineCacheRegion.CreateChangeToken(new PurchasedProductLinesRequest { CustomerId = order.CustomerId });
+            var organizationToken = PurchasedProductLineCacheRegion.CreateChangeToken(new PurchasedProductLinesRequest { OrganizationId = order.OrganizationId });
+            var otherCustomerToken = PurchasedProductLineCacheRegion.CreateChangeToken(new PurchasedProductLinesRequest { CustomerId = Guid.NewGuid().ToString() });
+            var service = GetCustomerOrderServiceWithPlatformMemoryCache();
+
+            await service.SaveChangesAsync(new[] { order });
+
+            Assert.True(customerToken.HasChanged);
+            Assert.True(organizationToken.HasChanged);
+            Assert.False(otherCustomerToken.HasChanged);
+        }
 
         private CustomerOrderService GetCustomerOrderServiceWithPlatformMemoryCache()
         {

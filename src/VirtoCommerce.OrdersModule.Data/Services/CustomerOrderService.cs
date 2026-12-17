@@ -11,6 +11,7 @@ using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Events;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
 using VirtoCommerce.PaymentModule.Core.Model.Search;
@@ -295,6 +296,7 @@ public class CustomerOrderService : OuterEntityService<CustomerOrder, CustomerOr
         {
             GenericCachingRegion<CustomerOrder>.ExpireTokenForKey(model.Id);
             GenericCachingRegion<CustomerOrder>.ExpireTokenForKey(model.CustomerId);
+            PurchasedProductLineCacheRegion.ExpireOwners(model);
         }
     }
 

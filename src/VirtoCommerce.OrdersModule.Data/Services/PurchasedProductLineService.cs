@@ -7,9 +7,9 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
-using VirtoCommerce.Platform.Caching;
 using VirtoCommerce.Platform.Core.Caching;
 using static VirtoCommerce.OrdersModule.Core.ModuleConstants;
 
@@ -58,8 +58,8 @@ public class PurchasedProductLineService : IPurchasedProductLineService
 
     protected virtual IChangeToken CreateChangeToken(PurchasedProductLinesRequest request)
     {
-        // Expired by the order services on every save or delete of an order, line items and statuses included.
-        return GenericSearchCachingRegion<CustomerOrder>.CreateChangeToken();
+        // Expired by the order service on every save or delete of an order of this customer or organization.
+        return PurchasedProductLineCacheRegion.CreateChangeToken(request);
     }
 
     protected virtual async Task<IList<PurchasedProductLine>> LoadLinesAsync(PurchasedProductLinesRequest request)

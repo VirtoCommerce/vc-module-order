@@ -121,6 +121,7 @@ namespace VirtoCommerce.OrdersModule.Web
 
             serviceCollection.AddTransient<IPurchasedProductsService, PurchasedProductsService>();
             serviceCollection.AddTransient<IPurchasedProductLineService, PurchasedProductLineService>();
+            serviceCollection.AddTransient<ExpirePurchasedProductLinesOrderChangedEventHandler>();
             serviceCollection.AddTransient<PurchasedProductsChangesProvider>();
             serviceCollection.AddTransient<PurchasedProductsDocumentBuilder>();
             serviceCollection.AddTransient<PurchasedProductsIndexConfigurator>();
@@ -212,6 +213,7 @@ namespace VirtoCommerce.OrdersModule.Web
             appBuilder.RegisterEventHandler<OrderChangedEvent, SendNotificationsOrderChangedEventHandler>();
             appBuilder.RegisterEventHandler<OrderChangedEvent, IndexCustomerOrderChangedEventHandler>();
             appBuilder.RegisterEventHandler<OrderChangedEvent, IndexPurchasedProductsCustomerOrderChangedEventHandler>();
+            appBuilder.RegisterEventHandler<OrderChangedEvent, ExpirePurchasedProductLinesOrderChangedEventHandler>();
             appBuilder.RegisterEventHandler<ObjectSettingChangedEvent, PurchasedProductIndexationSettingChangedEventHandler>();
 
             if (fullTextSearchEnabled)

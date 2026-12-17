@@ -1,16 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using Moq;
 using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
+using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
 using VirtoCommerce.OrdersModule.Data.Services;
@@ -25,6 +24,7 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
 {
     private const string Store = "store-1";
     private const string Customer = "customer-1";
+    private const string Colleague = "customer-2";
     private const string Organization = "org-1";
 
     private static readonly DateTime _orderDate = new(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc);
@@ -159,30 +159,49 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task GetLinesAsync_SameRequest_IsServedFromTheCacheUntilOrdersChange()
+    public async Task GetLinesAsync_OrderOfTheCustomerSaved_ReloadsOnlyThatCustomersLines()
     {
-        using var ordersChanged = new CancellationTokenSource();
-        var service = new CachedPurchasedProductLineService(_database.CreateRepository, () => new CancellationChangeToken(ordersChanged.Token));
-        SeedOrder("o1", Customer, Organization, "p1");
+        var service = CreateCachedService();
+        var ownRequest = new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer };
+        var colleagueRequest = new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Colleague };
+        SeedOrder("own", Customer, Organization, "p1");
+        SeedOrder("colleague", Colleague, Organization, "p2");
+        await service.GetLinesAsync(ownRequest);
+        await service.GetLinesAsync(colleagueRequest);
+        SeedOrder("own-2", Customer, Organization, "p3");
+        SeedOrder("colleague-2", Colleague, Organization, "p4");
 
-        var first = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
-        SeedOrder("o2", Customer, Organization, "p2");
-        var cached = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
-        ordersChanged.Cancel();
-        var reloaded = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
+        var cached = await service.GetLinesAsync(ownRequest);
+        PurchasedProductLineCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Customer });
+        var reloaded = await service.GetLinesAsync(ownRequest);
+        var colleagueLines = await service.GetLinesAsync(colleagueRequest);
 
-        first.Should().ContainSingle();
         cached.Should().ContainSingle();
         reloaded.Should().HaveCount(2);
+        colleagueLines.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task GetLinesAsync_OrderOfAnOrganizationMemberSaved_ReloadsTheOrganizationsLines()
+    {
+        var service = CreateCachedService();
+        var request = new PurchasedProductLinesRequest { StoreId = Store, OrganizationId = Organization };
+        SeedOrder("own", Customer, Organization, "p1");
+        await service.GetLinesAsync(request);
+        SeedOrder("colleague", Colleague, Organization, "p2");
+
+        PurchasedProductLineCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Colleague, OrganizationId = Organization });
+        var lines = await service.GetLinesAsync(request);
+
+        lines.Should().HaveCount(2);
     }
 
     [Fact]
     public async Task GetLinesAsync_AnotherScope_IsNotServedFromTheCache()
     {
-        using var ordersChanged = new CancellationTokenSource();
-        var service = new CachedPurchasedProductLineService(_database.CreateRepository, () => new CancellationChangeToken(ordersChanged.Token));
+        var service = CreateCachedService();
         SeedOrder("own", Customer, Organization, "p1");
-        SeedOrder("colleague", "customer-2", Organization, "p2");
+        SeedOrder("colleague", Colleague, Organization, "p2");
 
         await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
         var lines = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, OrganizationId = Organization });
@@ -219,21 +238,14 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
         return new TestablePurchasedProductLineService(_database.CreateRepository).LoadAsync(request);
     }
 
-    private sealed class CachedPurchasedProductLineService(Func<IOrderRepository> repositoryFactory, Func<IChangeToken> createChangeToken)
-        : PurchasedProductLineService(repositoryFactory, CreateCache())
+    private PurchasedProductLineService CreateCachedService()
     {
-        protected override IChangeToken CreateChangeToken(PurchasedProductLinesRequest request)
-        {
-            return createChangeToken();
-        }
+        var cache = new PlatformMemoryCache(
+            new MemoryCache(new MemoryCacheOptions()),
+            Options.Create(new CachingOptions { CacheEnabled = true }),
+            Mock.Of<ILogger<PlatformMemoryCache>>());
 
-        private static PlatformMemoryCache CreateCache()
-        {
-            return new PlatformMemoryCache(
-                new MemoryCache(new MemoryCacheOptions()),
-                Options.Create(new CachingOptions { CacheEnabled = true }),
-                Mock.Of<ILogger<PlatformMemoryCache>>());
-        }
+        return new PurchasedProductLineService(_database.CreateRepository, cache);
     }
 
     private sealed class TestablePurchasedProductLineService(Func<IOrderRepository> repositoryFactory)
