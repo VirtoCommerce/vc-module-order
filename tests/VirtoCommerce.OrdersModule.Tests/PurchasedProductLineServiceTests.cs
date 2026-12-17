@@ -1,16 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Moq;
 using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
-using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.OrdersModule.Data.Services;
 using VirtoCommerce.OrdersModule.Tests.Infrastructure;
+using VirtoCommerce.Platform.Caching;
+using VirtoCommerce.Platform.Core.Caching;
 using Xunit;
 
 namespace VirtoCommerce.OrdersModule.Tests;
@@ -152,6 +158,38 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task GetLinesAsync_SameRequest_IsServedFromTheCacheUntilOrdersChange()
+    {
+        using var ordersChanged = new CancellationTokenSource();
+        var service = new CachedPurchasedProductLineService(_database.CreateRepository, () => new CancellationChangeToken(ordersChanged.Token));
+        SeedOrder("o1", Customer, Organization, "p1");
+
+        var first = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
+        SeedOrder("o2", Customer, Organization, "p2");
+        var cached = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
+        ordersChanged.Cancel();
+        var reloaded = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
+
+        first.Should().ContainSingle();
+        cached.Should().ContainSingle();
+        reloaded.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task GetLinesAsync_AnotherScope_IsNotServedFromTheCache()
+    {
+        using var ordersChanged = new CancellationTokenSource();
+        var service = new CachedPurchasedProductLineService(_database.CreateRepository, () => new CancellationChangeToken(ordersChanged.Token));
+        SeedOrder("own", Customer, Organization, "p1");
+        SeedOrder("colleague", "customer-2", Organization, "p2");
+
+        await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer });
+        var lines = await service.GetLinesAsync(new PurchasedProductLinesRequest { StoreId = Store, OrganizationId = Organization });
+
+        lines.Should().HaveCount(2);
+    }
+
     private void SeedOrder(string number, string customerId, string organizationId, string productId, string storeId = Store, bool isPrototype = false)
     {
         _database.SeedOrder(
@@ -179,6 +217,23 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
     private Task<IList<PurchasedProductLine>> LoadLinesAsync(PurchasedProductLinesRequest request)
     {
         return new TestablePurchasedProductLineService(_database.CreateRepository).LoadAsync(request);
+    }
+
+    private sealed class CachedPurchasedProductLineService(Func<IOrderRepository> repositoryFactory, Func<IChangeToken> createChangeToken)
+        : PurchasedProductLineService(repositoryFactory, CreateCache())
+    {
+        protected override IChangeToken CreateChangeToken(PurchasedProductLinesRequest request)
+        {
+            return createChangeToken();
+        }
+
+        private static PlatformMemoryCache CreateCache()
+        {
+            return new PlatformMemoryCache(
+                new MemoryCache(new MemoryCacheOptions()),
+                Options.Create(new CachingOptions { CacheEnabled = true }),
+                Mock.Of<ILogger<PlatformMemoryCache>>());
+        }
     }
 
     private sealed class TestablePurchasedProductLineService(Func<IOrderRepository> repositoryFactory)
