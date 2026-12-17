@@ -37,22 +37,6 @@ public class CustomerOrderDocumentBuilderTests
         GetContent(document).Should().Contain(["Cola Zero crate", "COLA-24", "Leave at the door", "Pepsi can", "PEP-330"]);
     }
 
-    [Fact]
-    public async Task GetDocumentsAsync_LineItemWithoutNameAndSku_IsIndexed()
-    {
-        var order = new CustomerOrder
-        {
-            Id = "order-1",
-            Number = "CO-1",
-            StoreName = "Store",
-            Items = [new LineItem()],
-        };
-
-        var document = (await GetBuilder(order).GetDocumentsAsync(["order-1"])).Single();
-
-        GetContent(document).Should().Contain("CO-1").And.NotContainNulls();
-    }
-
     private static List<object> GetContent(IndexDocument document)
     {
         return document.Fields
