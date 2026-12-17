@@ -1,0 +1,37 @@
+using System;
+
+namespace VirtoCommerce.OrdersModule.Core.Model;
+
+public class PurchasedProductLine
+{
+    public string OrderId { get; set; }
+    public string OrderNumber { get; set; }
+    public DateTime OrderDate { get; set; }
+    public string Status { get; set; }
+
+    /// <summary>
+    /// The order or the line item was cancelled, by its flag or, for the order, by its status.
+    /// </summary>
+    public bool IsCancelled { get; set; }
+
+    public string ProductId { get; set; }
+    public string Name { get; set; }
+    public string Sku { get; set; }
+    public string ImageUrl { get; set; }
+    public string CatalogId { get; set; }
+    public string CategoryId { get; set; }
+    public int Quantity { get; set; }
+
+    /// <summary>
+    /// Unit price paid, after the line item discount, without tax.
+    /// </summary>
+    public decimal PlacedPrice { get; set; }
+
+    public decimal PlacedPriceWithTax { get; set; }
+
+    /// <summary>
+    /// False when the line discount could not be split evenly per unit: the placed price is then approximate and should not be shown to the buyer.
+    /// </summary>
+    public bool IsDiscountAmountRounded { get; set; }
+    public string Currency { get; set; }
+}
