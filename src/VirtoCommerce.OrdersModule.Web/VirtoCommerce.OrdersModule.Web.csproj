@@ -42,6 +42,9 @@
     <PackageReference Include="VirtoCommerce.PaymentModule.Data" Version="3.1010.0" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="VirtoCommerce.OrdersModule.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
     <ProjectReference Include="..\VirtoCommerce.OrdersModule.Data.MySql\VirtoCommerce.OrdersModule.Data.MySql.csproj" />
     <ProjectReference Include="..\VirtoCommerce.OrdersModule.Data.PostgreSql\VirtoCommerce.OrdersModule.Data.PostgreSql.csproj" />

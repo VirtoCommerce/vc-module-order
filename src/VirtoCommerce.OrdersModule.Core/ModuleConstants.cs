@@ -304,6 +304,14 @@ namespace VirtoCommerce.OrdersModule.Core
                     DefaultValue = 12,
                 };
 
+                public static SettingDescriptor InvoicePdfAllowExternalResources { get; } = new SettingDescriptor
+                {
+                    Name = "Order.Invoice.Pdf.AllowExternalResources",
+                    GroupName = "Orders|Invoice",
+                    ValueType = SettingValueType.Boolean,
+                    DefaultValue = false,
+                };
+
                 public static IEnumerable<SettingDescriptor> AllSettings
                 {
                     get
@@ -332,6 +340,7 @@ namespace VirtoCommerce.OrdersModule.Core
                         yield return MaxOrderDocumentCount;
                         yield return DashboardStatisticsEnabled;
                         yield return DashboardStatisticsRangeMonths;
+                        yield return InvoicePdfAllowExternalResources;
                     }
                 }
             }

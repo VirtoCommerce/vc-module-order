@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using DinkToPdf;
+using DinkToPdf.Contracts;
+using FluentAssertions;
+using Scriban;
+using Scriban.Runtime;
+using VirtoCommerce.OrdersModule.Web.Pdf;
+using Xunit;
+using static VirtoCommerce.OrdersModule.Tests.InvoicePdfTestSupport;
+
+namespace VirtoCommerce.OrdersModule.Tests;
+
+// See InvoicePdfGenerationTests for why this class joins the same collection.
+[Collection("InvoicePdfPipeline")]
+public partial class InvoicePdfLogoRenderingTests
+{
+    [GeneratedRegex(@"/Width\s+205\s*\r?\n?\s*/Height\s+42", RegexOptions.Singleline)]
+    private static partial Regex EmbeddedLogoImageObjectPattern();
+
+    private const int SecretImageWidth = 137;
+    private const int SecretImageHeight = 59;
+
+    // A SynchronizedConverter serializes every Convert() call onto one native worker thread (wkhtmltox has
+    // to stay on the thread that initialised it), unlike BasicConverter: a second BasicConverter call, even
+    // from a new Task.Run thread, has proven to hang in CI. Sharing one instance lets both tests below make
+    // a real conversion instead of only mocking IConverter - the renderer's own network/file blocking is
+    // what these tests actually verify.
+    private static readonly IConverter _realConverter = new SynchronizedConverter(new PdfTools());
+
+    private static bool ContainsImageObjectWithDimensions(string pdfText, int width, int height) =>
+        Regex.IsMatch(pdfText, $@"/Width\s+{width}\s*\r?\n?\s*/Height\s+{height}", RegexOptions.Singleline);
+
+    [Fact]
+    public async Task GeneratePdf_WithExternalResourcesAllowed_StillRendersEmbeddedLogoDeniesLoopbackImageAndLocalFile()
+    {
+        // Arrange
+        await using var server = RecordingHttpServer.Start();
+        var secretFilePath = Path.GetTempFileName();
+        await File.WriteAllBytesAsync(secretFilePath, SecretImagePngBytes, TestContext.Current.CancellationToken);
+        try
+        {
+            var secretFileUri = new Uri(secretFilePath).AbsoluteUri;
+            var loopbackImageTag = $"<img src=\"http://127.0.0.1:{server.Port}/evil\">";
+            var secretFileImageTag = $"<img src=\"{secretFileUri}\">";
+            var html = RenderInvoiceHtml().Replace("</body>", loopbackImageTag + secretFileImageTag + "</body>");
+            html.Should().Contain(loopbackImageTag).And.Contain(secretFileImageTag,
+                "both injected <img> tags must actually be present in the rendered HTML, or the negative " +
+                "assertions below would pass vacuously if the template's </body> ever changed (case, whitespace)");
+            var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: true, defaultValue: false));
+
+            // Act
+            var pdfBytes = await controller.GeneratePdf(html);
+
+            // Assert
+            var pdfText = Encoding.Latin1.GetString(pdfBytes);
+            EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
+                "the embedded data: URI logo must render even when AllowExternalResources is on, " +
+                "since it never touches the network");
+            server.WasHit.Should().BeFalse(
+                "a loopback target must stay denied by the real wkhtmltopdf renderer's own network layer even when " +
+                "AllowExternalResources is on, proving LoadSettings.Proxy is actually honored end to end and not just set");
+            ContainsImageObjectWithDimensions(pdfText, SecretImageWidth, SecretImageHeight).Should().BeFalse(
+                "a local file's image must stay unreachable through the real renderer's own BlockLocalFileAccess " +
+                "setting, regardless of AllowExternalResources - checked by its distinctive dimensions, since the PDF's " +
+                "compressed content streams and glyph-indexed text can hide a plain-text sentinel even when the file " +
+                "really was read");
+        }
+        finally
+        {
+            File.Delete(secretFilePath);
+        }
+    }
+
+    [Fact]
+    public async Task GeneratePdf_WithExternalResourcesDeniedByDefault_StillRendersEmbeddedLogoDeniesLoopbackImageAndLocalFile()
+    {
+        // Arrange: the ticket's own fix-item-3 scenario (file:// read + outbound SSRF) ran only against a
+        // mocked IConverter until now - the default (AllowExternalResources=false) path never met the real
+        // renderer. Mirrors the allowed-resources test above, through the deny-everything proxy instead.
+        await using var server = RecordingHttpServer.Start();
+        var secretFilePath = Path.GetTempFileName();
+        await File.WriteAllBytesAsync(secretFilePath, SecretImagePngBytes, TestContext.Current.CancellationToken);
+        try
+        {
+            var secretFileUri = new Uri(secretFilePath).AbsoluteUri;
+            var loopbackImageTag = $"<img src=\"http://127.0.0.1:{server.Port}/evil\">";
+            var secretFileImageTag = $"<img src=\"{secretFileUri}\">";
+            var html = RenderInvoiceHtml().Replace("</body>", loopbackImageTag + secretFileImageTag + "</body>");
+            html.Should().Contain(loopbackImageTag).And.Contain(secretFileImageTag,
+                "both injected <img> tags must actually be present in the rendered HTML, or the negative " +
+                "assertions below would pass vacuously if the template's </body> ever changed (case, whitespace)");
+            var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: false, defaultValue: false));
+
+            // Act
+            var pdfBytes = await controller.GeneratePdf(html);
+
+            // Assert
+            var pdfText = Encoding.Latin1.GetString(pdfBytes);
+            EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
+                "the embedded data: URI logo must render under the secure default too - a positive control: " +
+                "if the renderer hadn't actually run, the negative assertions below would pass vacuously");
+            server.WasHit.Should().BeFalse(
+                "the deny-everything proxy backing the secure default must refuse the outbound request before " +
+                "the renderer ever reaches the loopback target, regardless of what was asked for");
+            ContainsImageObjectWithDimensions(pdfText, SecretImageWidth, SecretImageHeight).Should().BeFalse(
+                "a local file's image must stay unreachable through BlockLocalFileAccess by default too, " +
+                "checked by its distinctive dimensions for the same reason as the allowed-resources test above");
+        }
+        finally
+        {
+            File.Delete(secretFilePath);
+        }
+    }
+
+    [Fact]
+    public async Task GeneratePdf_WithExternalResourcesDeniedByDefault_SendsTheUnresolvedHostNameToTheProxy()
+    {
+        // Arrange: every other test here uses an IP literal, which the real renderer could in principle have
+        // resolved itself before ever reaching the proxy - that would still pass the rest of this suite. A
+        // ".invalid" host (RFC 2606) can never resolve, so if it reaches the log at all, the renderer handed it
+        // to the proxy unresolved, as a SOCKS5 domain name - the round's central claim.
+        const string ProbeHost = "ssrf-probe.invalid";
+        var logSpy = new LogSpy();
+        LocalDenyProxy.Initialize(logSpy);
+        var httpImageTag = $"<img src=\"http://{ProbeHost}/evil.png\">";
+        var httpsImageTag = $"<img src=\"https://{ProbeHost}/evil.png\">";
+        var html = RenderInvoiceHtml().Replace("</body>", httpImageTag + httpsImageTag + "</body>");
+        var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: false, defaultValue: false));
+
+        // Act
+        await controller.GeneratePdf(html);
+
+        // Assert
+        logSpy.Messages.Should().Contain(message => message.Contains($"{ProbeHost}:80"),
+            "the plain-http reference must reach the deny proxy as a SOCKS5 domain name on port 80 - a name the " +
+            "renderer could not have resolved itself");
+        logSpy.Messages.Should().Contain(message => message.Contains($"{ProbeHost}:443"),
+            "the https reference must reach the deny proxy as a SOCKS5 domain name on port 443 too");
+    }
+
+    private static string RenderInvoiceHtml()
+    {
+        var templateText = File.ReadAllText(GetInvoiceTemplatePath());
+        var template = Template.ParseLiquid(templateText);
+
+        var lineItem = new ScriptObject
+        {
+            ["name"] = "Sample product",
+            ["sku"] = "SKU-1",
+            ["placed_price"] = 10m,
+            ["extended_price"] = 10m,
+            ["quantity"] = 1,
+        };
+        var customerOrder = new ScriptObject
+        {
+            ["number"] = "CO0001",
+            ["status"] = "New",
+            ["currency"] = "USD",
+            ["created_date"] = "2026-01-01",
+            ["shipping_total"] = 0m,
+            ["fee_total"] = 0m,
+            ["sub_total"] = 10m,
+            ["tax_total"] = 0m,
+            ["total"] = 10m,
+            ["items"] = new List<ScriptObject> { lineItem },
+        };
+        var context = new LiquidTemplateContext();
+        context.PushGlobal(new ScriptObject { ["customer_order"] = customerOrder });
+        return template.Render(context);
+    }
+}
