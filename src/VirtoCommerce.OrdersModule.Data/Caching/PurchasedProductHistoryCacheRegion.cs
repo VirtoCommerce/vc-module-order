@@ -5,9 +5,9 @@ using VirtoCommerce.Platform.Core.Caching;
 
 namespace VirtoCommerce.OrdersModule.Data.Caching;
 
-public class PurchasedProductLineCacheRegion : CancellableCacheRegion<PurchasedProductLineCacheRegion>
+public class PurchasedProductHistoryCacheRegion : CancellableCacheRegion<PurchasedProductHistoryCacheRegion>
 {
-    public static IChangeToken CreateChangeToken(PurchasedProductLinesRequest request)
+    public static IChangeToken CreateChangeToken(PurchasedProductHistoryRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 

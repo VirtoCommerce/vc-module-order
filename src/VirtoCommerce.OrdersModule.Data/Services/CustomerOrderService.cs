@@ -299,7 +299,7 @@ public class CustomerOrderService : OuterEntityService<CustomerOrder, CustomerOr
         {
             GenericCachingRegion<CustomerOrder>.ExpireTokenForKey(model.Id);
             GenericCachingRegion<CustomerOrder>.ExpireTokenForKey(model.CustomerId);
-            PurchasedProductLineCacheRegion.ExpireOwners(model);
+            PurchasedProductHistoryCacheRegion.ExpireOwners(model);
         }
     }
 

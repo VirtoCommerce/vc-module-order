@@ -120,7 +120,7 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<IPaymentRequestConverter, PaymentRequestDefaultConverter>();
 
             serviceCollection.AddTransient<IPurchasedProductsService, PurchasedProductsService>();
-            serviceCollection.AddTransient<IPurchasedProductLineService, PurchasedProductLineService>();
+            serviceCollection.AddTransient<IPurchasedProductHistoryService, PurchasedProductHistoryService>();
             serviceCollection.AddTransient<PurchasedProductsChangesProvider>();
             serviceCollection.AddTransient<PurchasedProductsDocumentBuilder>();
             serviceCollection.AddTransient<PurchasedProductsIndexConfigurator>();
