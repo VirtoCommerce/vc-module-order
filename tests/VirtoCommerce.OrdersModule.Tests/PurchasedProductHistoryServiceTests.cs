@@ -54,7 +54,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_CustomerScope_ReadsOnlyTheCustomersOrdersInTheStore()
+    public async Task GetSummariesNoCacheAsync_CustomerScope_ReadsOnlyTheCustomersOrdersInTheStore()
     {
         SeedOrder("own", Customer, Organization, "p1");
         SeedOrder("own-other-org", Customer, "org-2", "p2");
@@ -68,7 +68,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_CustomerAndOrganizationScope_ReadsOnlyThatOrganization()
+    public async Task GetSummariesNoCacheAsync_CustomerAndOrganizationScope_ReadsOnlyThatOrganization()
     {
         SeedOrder("own", Customer, Organization, "p1");
         SeedOrder("own-other-org", Customer, "org-2", "p2");
@@ -79,7 +79,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_OrganizationScope_ReadsEveryMembersOrders()
+    public async Task GetSummariesNoCacheAsync_OrganizationScope_ReadsEveryMembersOrders()
     {
         SeedOrder("own", Customer, Organization, "p1");
         SeedOrder("colleague", Colleague, Organization, "p2");
@@ -91,7 +91,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_CountsTheOrdersThatWereNotCancelled()
+    public async Task GetSummariesNoCacheAsync_CountsTheOrdersThatWereNotCancelled()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 30), Item("p1", quantity: 2, price: 10m), Item("p2", quantity: 1, price: 5m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 10), Item("p1", quantity: 3, price: 12m));
@@ -114,7 +114,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_ProductBoughtOnlyInCancelledOrdersOrLines_IsLeftOut()
+    public async Task GetSummariesNoCacheAsync_ProductBoughtOnlyInCancelledOrdersOrLines_IsLeftOut()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 3, isCancelled: true), Item("p1", quantity: 1, price: 10m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 2), Item("p2", quantity: 1, price: 10m, isCancelled: true));
@@ -125,7 +125,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_ProductTwiceInTheLastOrder_SumsTheLastQuantity_AndKeepsTheLargerLine()
+    public async Task GetSummariesNoCacheAsync_ProductTwiceInTheLastOrder_SumsTheLastQuantity_AndKeepsTheLargerLine()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 3), Item("p1", quantity: 10, price: 10m), Item("p1", quantity: 100, price: 8m));
 
@@ -139,7 +139,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_OrdersOnTheSameDay_CountAsOneDay()
+    public async Task GetSummariesNoCacheAsync_OrdersOnTheSameDay_CountAsOneDay()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 30), Item("p1", quantity: 1, price: 10m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 0, hour: 1), Item("p1", quantity: 1, price: 10m));
@@ -154,7 +154,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_TwoOrdersAtTheSameTime_TakesTheLastLineFromTheHigherNumber()
+    public async Task GetSummariesNoCacheAsync_TwoOrdersAtTheSameTime_TakesTheLastLineFromTheHigherNumber()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 1), Item("p1", quantity: 5, price: 10m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 1), Item("p1", quantity: 2, price: 11m));
@@ -167,7 +167,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_LastOrderOfAnotherProduct_DoesNotChangeTheLastLine()
+    public async Task GetSummariesNoCacheAsync_LastOrderOfAnotherProduct_DoesNotChangeTheLastLine()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 10), Item("p1", quantity: 1, price: 10m), Item("p2", quantity: 1, price: 5m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 1), Item("p2", quantity: 4, price: 6m));
@@ -182,7 +182,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadSummaries_ProjectsTheLastLine()
+    public async Task GetSummariesNoCacheAsync_ProjectsTheLastLine()
     {
         _database.SeedOrder(
             Order("o1", Customer, Organization, status: "Completed"),
@@ -195,7 +195,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
                 CatalogId = "catalog-1",
                 CategoryId = "category-1",
                 Quantity = 3,
-                Price = 10m,
+                Price = 10.004m,
                 DiscountAmount = 3.3333m,
                 TaxPercentRate = 0.2m,
                 Currency = "EUR",
@@ -208,7 +208,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         {
             OrderNumber = "o1",
             OrderDate = OrderDate(0),
-            Status = "Completed",
+            OrderStatus = "Completed",
             IsCancelled = false,
             ProductId = "p1",
             Name = "Bolt",
@@ -217,7 +217,8 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
             CatalogId = "catalog-1",
             CategoryId = "category-1",
             Quantity = 3,
-            Price = 10m,
+            Price = 10.004m,
+            PriceWithTax = 12m,
             DiscountAmount = 3.3333m,
             TaxPercentRate = 0.2m,
             PlacedPrice = 6.67m,
@@ -299,10 +300,12 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         await service.GetSummariesAsync(request);
         SeedOrder("colleague", Colleague, Organization, "p2");
 
+        var cached = await service.GetSummariesAsync(request);
         PurchasedProductHistoryCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Colleague, OrganizationId = Organization });
-        var summaries = await service.GetSummariesAsync(request);
+        var reloaded = await service.GetSummariesAsync(request);
 
-        summaries.Should().HaveCount(2);
+        cached.Should().ContainSingle();
+        reloaded.Should().HaveCount(2);
     }
 
     [Fact]
@@ -314,10 +317,15 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         await service.GetSummariesAsync(request);
         SeedOrder("own-2", Customer, Organization, "p2");
 
+        var cached = await service.GetSummariesAsync(request);
+        PurchasedProductHistoryCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Colleague, OrganizationId = Organization });
+        var afterColleaguesOrder = await service.GetSummariesAsync(request);
         PurchasedProductHistoryCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Customer, OrganizationId = Organization });
-        var summaries = await service.GetSummariesAsync(request);
+        var reloaded = await service.GetSummariesAsync(request);
 
-        summaries.Should().HaveCount(2);
+        cached.Should().ContainSingle();
+        afterColleaguesOrder.Should().ContainSingle();
+        reloaded.Should().HaveCount(2);
     }
 
     [Fact]
@@ -422,7 +430,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     {
         public Task<IList<PurchasedProductSummary>> LoadAsync(PurchasedProductHistoryRequest request)
         {
-            return LoadSummariesAsync(request);
+            return GetSummariesNoCacheAsync(request);
         }
     }
 }

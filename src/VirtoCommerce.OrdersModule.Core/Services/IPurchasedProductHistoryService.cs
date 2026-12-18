@@ -12,7 +12,7 @@ public interface IPurchasedProductHistoryService
     Task<IList<PurchasedProductSummary>> GetSummariesAsync(PurchasedProductHistoryRequest request);
 
     /// <summary>
-    /// Returns the line items with these products in the request's scope, cancelled ones included.
+    /// Returns the line items with these products in the request's scope, cancelled ones included, in no particular order.
     /// </summary>
     Task<IList<PurchasedProductLine>> GetLinesAsync(PurchasedProductHistoryRequest request, IList<string> productIds);
 }

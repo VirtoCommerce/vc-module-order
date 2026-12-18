@@ -14,7 +14,7 @@ public class PurchasedProductSummary : ICloneable
     public DateTime FirstOrderDate { get; set; }
 
     /// <summary>
-    /// Number of different days the product was ordered on.
+    /// Number of different calendar days (UTC) the product was ordered on.
     /// </summary>
     public int OrderDaysCount { get; set; }
 

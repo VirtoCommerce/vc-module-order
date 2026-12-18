@@ -39,9 +39,9 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         var summaries = await _platformMemoryCache.GetOrCreateExclusiveAsync(cacheKey, async options =>
         {
             // Attached before the load, so an order saved while it runs expires the entry instead of being missed.
-            options.AddExpirationToken(CreateChangeToken(request));
+            options.AddExpirationToken(CreateCacheToken(request));
 
-            return await LoadSummariesAsync(request);
+            return await GetSummariesNoCacheAsync(request);
         });
 
         return summaries.Select(x => x.CloneTyped()).ToList();
@@ -80,13 +80,13 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         }
     }
 
-    protected virtual IChangeToken CreateChangeToken(PurchasedProductHistoryRequest request)
+    protected virtual IChangeToken CreateCacheToken(PurchasedProductHistoryRequest request)
     {
         // Expired by the order service on every save or delete of an order of this customer or organization.
         return PurchasedProductHistoryCacheRegion.CreateChangeToken(request);
     }
 
-    protected virtual async Task<IList<PurchasedProductSummary>> LoadSummariesAsync(PurchasedProductHistoryRequest request)
+    protected virtual async Task<IList<PurchasedProductSummary>> GetSummariesNoCacheAsync(PurchasedProductHistoryRequest request)
     {
         using var repository = _repositoryFactory();
 
@@ -207,7 +207,7 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
                 OrderId = order.Id,
                 OrderNumber = order.Number,
                 OrderDate = order.CreatedDate,
-                Status = order.Status,
+                OrderStatus = order.Status,
                 IsCancelled = order.IsCancelled || order.Status == CustomerOrderStatus.Cancelled || item.IsCancelled,
                 ProductId = item.ProductId,
                 Name = item.Name,
@@ -241,9 +241,12 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
 
     protected virtual void CalculatePrices(PurchasedProductLine line, Currency currency)
     {
+        var price = currency?.RoundingPolicy.RoundMoney(line.Price, currency) ?? line.Price;
         var placedPrice = line.Price - line.DiscountAmount;
+        var taxFactor = 1 + line.TaxPercentRate;
 
+        line.PriceWithTax = price * taxFactor;
         line.PlacedPrice = currency?.RoundingPolicy.RoundMoney(placedPrice, currency) ?? placedPrice;
-        line.PlacedPriceWithTax = line.PlacedPrice * (1 + line.TaxPercentRate);
+        line.PlacedPriceWithTax = line.PlacedPrice * taxFactor;
     }
 }

@@ -7,7 +7,7 @@ public class PurchasedProductLine : ICloneable
     public string OrderId { get; set; }
     public string OrderNumber { get; set; }
     public DateTime OrderDate { get; set; }
-    public string Status { get; set; }
+    public string OrderStatus { get; set; }
 
     /// <summary>
     /// The order or the line item was cancelled, by its flag or, for the order, by its status.
@@ -21,7 +21,13 @@ public class PurchasedProductLine : ICloneable
     public string CatalogId { get; set; }
     public string CategoryId { get; set; }
     public int Quantity { get; set; }
+
+    /// <summary>
+    /// Unit price before discounts, without tax, at the precision of the price list.
+    /// </summary>
     public decimal Price { get; set; }
+
+    public decimal PriceWithTax { get; set; }
     public decimal DiscountAmount { get; set; }
     public decimal TaxPercentRate { get; set; }
 
