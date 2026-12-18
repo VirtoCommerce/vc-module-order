@@ -93,8 +93,7 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         var orders = WhereNotCancelled(BuildOrderQuery(repository, request));
         var items = WhereNotCancelled(BuildLineItemQuery(repository));
 
-        // Grouped by order, then by day, then by product, instead of counting distinct orders and days:
-        // with two distinct counts, SQL Server aggregates the lines once for each of them.
+        // No distinct counts: with two of them, SQL Server aggregates the lines once for each.
         var totals = await orders
             .Join(items, order => order.Id, item => item.CustomerOrderId, (order, item) => new { item.ProductId, item.CustomerOrderId, item.Quantity, order.CreatedDate })
             .GroupBy(x => new { x.ProductId, x.CustomerOrderId, x.CreatedDate })

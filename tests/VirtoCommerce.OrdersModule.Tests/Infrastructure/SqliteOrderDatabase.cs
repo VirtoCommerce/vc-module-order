@@ -8,9 +8,8 @@ using VirtoCommerce.OrdersModule.Data.Repositories;
 namespace VirtoCommerce.OrdersModule.Tests.Infrastructure;
 
 /// <summary>
-/// The real Orders <see cref="OrderDbContext"/> and <see cref="OrderRepository"/> over an in-memory SQLite database,
-/// so projections run through real EF translation. The schema comes from the EF model (<c>EnsureCreated</c>), not from
-/// the migrations. The connection keeps the database alive; dispose to drop it.
+/// An in-memory SQLite database, so the queries run through real EF translation. Its schema comes from the EF model, not from the migrations.
+/// The open connection keeps the database alive.
 /// </summary>
 public sealed class SqliteOrderDatabase : IDisposable
 {
