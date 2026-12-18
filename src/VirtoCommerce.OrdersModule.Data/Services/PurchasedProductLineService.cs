@@ -5,12 +5,14 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
+using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
 using VirtoCommerce.Platform.Core.Caching;
+using VirtoCommerce.Platform.Core.Common;
 using static VirtoCommerce.OrdersModule.Core.ModuleConstants;
 
 namespace VirtoCommerce.OrdersModule.Data.Services;
@@ -19,11 +21,13 @@ public class PurchasedProductLineService : IPurchasedProductLineService
 {
     private readonly Func<IOrderRepository> _repositoryFactory;
     private readonly IPlatformMemoryCache _platformMemoryCache;
+    private readonly ICurrencyService _currencyService;
 
-    public PurchasedProductLineService(Func<IOrderRepository> repositoryFactory, IPlatformMemoryCache platformMemoryCache)
+    public PurchasedProductLineService(Func<IOrderRepository> repositoryFactory, IPlatformMemoryCache platformMemoryCache, ICurrencyService currencyService)
     {
         _repositoryFactory = repositoryFactory;
         _platformMemoryCache = platformMemoryCache;
+        _currencyService = currencyService;
     }
 
     public virtual async Task<IList<PurchasedProductLine>> GetLinesAsync(PurchasedProductLinesRequest request)
@@ -32,13 +36,15 @@ public class PurchasedProductLineService : IPurchasedProductLineService
 
         var cacheKey = CacheKey.With(GetType(), nameof(GetLinesAsync), request.GetCacheKey());
 
-        return await _platformMemoryCache.GetOrCreateExclusiveAsync(cacheKey, async options =>
+        var lines = await _platformMemoryCache.GetOrCreateExclusiveAsync(cacheKey, async options =>
         {
             // Attached before the load, so an order saved while it runs expires the entry instead of being missed.
             options.AddExpirationToken(CreateChangeToken(request));
 
             return await LoadLinesAsync(request);
         });
+
+        return lines.Select(x => x.CloneTyped()).ToList();
     }
 
     protected virtual void EnsureScope(PurchasedProductLinesRequest request)
@@ -67,9 +73,9 @@ public class PurchasedProductLineService : IPurchasedProductLineService
         using var repository = _repositoryFactory();
 
         // One projection of the scope's line items: no order graph is loaded, so the cost grows with the number of lines only.
-        return await BuildQuery(repository, request)
+        var lines = await BuildQuery(repository, request)
             .Join(
-                repository.LineItems.Where(item => !item.IsGift && item.ProductId != null),
+                repository.LineItems.Where(item => !item.IsGift),
                 order => order.Id,
                 item => item.CustomerOrderId,
                 (order, item) => new PurchasedProductLine
@@ -86,12 +92,30 @@ public class PurchasedProductLineService : IPurchasedProductLineService
                     CatalogId = item.CatalogId,
                     CategoryId = item.CategoryId,
                     Quantity = item.Quantity,
-                    PlacedPrice = item.Price - item.DiscountAmount,
-                    PlacedPriceWithTax = item.PriceWithTax - item.DiscountAmountWithTax,
+                    Price = item.Price,
+                    DiscountAmount = item.DiscountAmount,
+                    TaxPercentRate = item.TaxPercentRate,
                     IsDiscountAmountRounded = item.IsDiscountAmountRounded,
-                    Currency = item.Currency ?? order.Currency,
+                    Currency = item.Currency,
                 })
             .ToListAsync();
+
+        var currencies = await _currencyService.GetAllCurrenciesAsync();
+
+        foreach (var line in lines)
+        {
+            CalculatePrices(line, currencies.FirstOrDefault(x => x.Code == line.Currency));
+        }
+
+        return lines;
+    }
+
+    protected virtual void CalculatePrices(PurchasedProductLine line, Currency currency)
+    {
+        var placedPrice = line.Price - line.DiscountAmount;
+
+        line.PlacedPrice = currency?.RoundingPolicy.RoundMoney(placedPrice, currency) ?? placedPrice;
+        line.PlacedPriceWithTax = line.PlacedPrice * (1 + line.TaxPercentRate);
     }
 
     protected virtual IQueryable<CustomerOrderEntity> BuildQuery(IOrderRepository repository, PurchasedProductLinesRequest request)

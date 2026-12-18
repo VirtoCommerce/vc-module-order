@@ -7,6 +7,8 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using VirtoCommerce.CoreModule.Core.Common;
+using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Data.Caching;
@@ -43,7 +45,7 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
     public async Task GetLinesAsync_WithoutStoreOrBuyerScope_Throws(string storeId, string customerId, string organizationId)
     {
         // Without a scope the query would read every buyer's orders.
-        var service = new PurchasedProductLineService(() => Mock.Of<IOrderRepository>(), Mock.Of<IPlatformMemoryCache>());
+        var service = new PurchasedProductLineService(() => Mock.Of<IOrderRepository>(), Mock.Of<IPlatformMemoryCache>(), Mock.Of<ICurrencyService>());
         var request = new PurchasedProductLinesRequest { StoreId = storeId, CustomerId = customerId, OrganizationId = organizationId };
 
         var act = () => service.GetLinesAsync(request);
@@ -103,9 +105,8 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
                 CategoryId = "category-1",
                 Quantity = 3,
                 Price = 10m,
-                DiscountAmount = 1.5m,
-                PriceWithTax = 12m,
-                DiscountAmountWithTax = 1.8m,
+                DiscountAmount = 3.3333m,
+                TaxPercentRate = 0.2m,
                 Currency = "EUR",
                 IsDiscountAmountRounded = true,
             });
@@ -125,8 +126,11 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
             CatalogId = "catalog-1",
             CategoryId = "category-1",
             Quantity = 3,
-            PlacedPrice = 8.5m,
-            PlacedPriceWithTax = 10.2m,
+            Price = 10m,
+            DiscountAmount = 3.3333m,
+            TaxPercentRate = 0.2m,
+            PlacedPrice = 6.67m,
+            PlacedPriceWithTax = 8.004m,
             Currency = "EUR",
             IsDiscountAmountRounded = true,
         }, options => options.Excluding(x => x.OrderId));
@@ -197,6 +201,36 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetLinesAsync_OrderOfTheCustomerSaved_ReloadsTheCustomersLinesWithinTheOrganization()
+    {
+        var service = CreateCachedService();
+        var request = new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer, OrganizationId = Organization };
+        SeedOrder("own", Customer, Organization, "p1");
+        await service.GetLinesAsync(request);
+        SeedOrder("own-2", Customer, Organization, "p2");
+
+        PurchasedProductLineCacheRegion.ExpireOwners(new CustomerOrder { CustomerId = Customer, OrganizationId = Organization });
+        var lines = await service.GetLinesAsync(request);
+
+        lines.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task GetLinesAsync_ResultChangedByTheCaller_DoesNotChangeTheCache()
+    {
+        var service = CreateCachedService();
+        var request = new PurchasedProductLinesRequest { StoreId = Store, CustomerId = Customer };
+        SeedOrder("own", Customer, Organization, "p1");
+
+        var lines = await service.GetLinesAsync(request);
+        lines[0].Quantity = 100;
+        lines.Clear();
+        var cached = await service.GetLinesAsync(request);
+
+        cached.Should().ContainSingle().Which.Quantity.Should().Be(1);
+    }
+
+    [Fact]
     public async Task GetLinesAsync_AnotherScope_IsNotServedFromTheCache()
     {
         var service = CreateCachedService();
@@ -235,7 +269,7 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
 
     private Task<IList<PurchasedProductLine>> LoadLinesAsync(PurchasedProductLinesRequest request)
     {
-        return new TestablePurchasedProductLineService(_database.CreateRepository).LoadAsync(request);
+        return new TestablePurchasedProductLineService(_database.CreateRepository, CreateCurrencyService()).LoadAsync(request);
     }
 
     private PurchasedProductLineService CreateCachedService()
@@ -245,11 +279,23 @@ public sealed class PurchasedProductLineServiceTests : IDisposable
             Options.Create(new CachingOptions { CacheEnabled = true }),
             Mock.Of<ILogger<PlatformMemoryCache>>());
 
-        return new PurchasedProductLineService(_database.CreateRepository, cache);
+        return new PurchasedProductLineService(_database.CreateRepository, cache, CreateCurrencyService());
     }
 
-    private sealed class TestablePurchasedProductLineService(Func<IOrderRepository> repositoryFactory)
-        : PurchasedProductLineService(repositoryFactory, Mock.Of<IPlatformMemoryCache>())
+    private static ICurrencyService CreateCurrencyService()
+    {
+        var currencies = new[] { "USD", "EUR" }
+            .Select(code => new Currency(new Language("en-US"), code) { RoundingPolicy = new DefaultMoneyRoundingPolicy() })
+            .ToList();
+
+        var currencyService = new Mock<ICurrencyService>();
+        currencyService.Setup(x => x.GetAllCurrenciesAsync()).ReturnsAsync(currencies);
+
+        return currencyService.Object;
+    }
+
+    private sealed class TestablePurchasedProductLineService(Func<IOrderRepository> repositoryFactory, ICurrencyService currencyService)
+        : PurchasedProductLineService(repositoryFactory, Mock.Of<IPlatformMemoryCache>(), currencyService)
     {
         public Task<IList<PurchasedProductLine>> LoadAsync(PurchasedProductLinesRequest request)
         {

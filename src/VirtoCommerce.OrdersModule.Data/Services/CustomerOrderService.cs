@@ -73,6 +73,7 @@ public class CustomerOrderService : OuterEntityService<CustomerOrder, CustomerOr
         var pkMap = new PrimaryKeyResolvingMap();
         var changedEntries = new List<GenericChangedEntry<CustomerOrder>>();
         var changedEntities = new List<CustomerOrderEntity>();
+        var originalModels = new List<CustomerOrder>();
 
         await BeforeSaveChanges(models);
 
@@ -98,6 +99,7 @@ public class CustomerOrderService : OuterEntityService<CustomerOrder, CustomerOr
                     var oldModel = originalEntity.ToModel(AbstractTypeFactory<CustomerOrder>.TryCreateInstance());
                     await LoadOrderDependenciesAsync(oldModel);
                     _totalsCalculator.CalculateTotals(oldModel);
+                    originalModels.Add(oldModel);
 
                     // Workaround to trigger update of auditable fields when only updating navigation properties.
                     // Otherwise on update trigger is fired only when non navigation properties are updated.
@@ -145,6 +147,7 @@ public class CustomerOrderService : OuterEntityService<CustomerOrder, CustomerOr
             }
             finally
             {
+                ClearCache(originalModels);
                 ClearCache(models);
             }
 

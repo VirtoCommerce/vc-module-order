@@ -2,7 +2,7 @@ using System;
 
 namespace VirtoCommerce.OrdersModule.Core.Model;
 
-public class PurchasedProductLine
+public class PurchasedProductLine : ICloneable
 {
     public string OrderId { get; set; }
     public string OrderNumber { get; set; }
@@ -21,6 +21,9 @@ public class PurchasedProductLine
     public string CatalogId { get; set; }
     public string CategoryId { get; set; }
     public int Quantity { get; set; }
+    public decimal Price { get; set; }
+    public decimal DiscountAmount { get; set; }
+    public decimal TaxPercentRate { get; set; }
 
     /// <summary>
     /// Unit price paid, after the line item discount, without tax.
@@ -30,8 +33,14 @@ public class PurchasedProductLine
     public decimal PlacedPriceWithTax { get; set; }
 
     /// <summary>
-    /// False when the line discount could not be split evenly per unit: the placed price is then approximate and should not be shown to the buyer.
+    /// Whether the discount amount per item was rounded according to the currency settings.
+    /// If false, the placed price should not be shown to the buyer, as it may be incorrect.
     /// </summary>
     public bool IsDiscountAmountRounded { get; set; }
     public string Currency { get; set; }
+
+    public virtual object Clone()
+    {
+        return MemberwiseClone();
+    }
 }

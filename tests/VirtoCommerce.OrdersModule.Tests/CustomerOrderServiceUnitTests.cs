@@ -178,6 +178,23 @@ namespace VirtoCommerce.OrdersModule.Tests
             Assert.False(otherCustomerToken.HasChanged);
         }
 
+        [Fact]
+        public async Task SaveChangesAsync_OrderMovedToAnotherOwner_ExpiresThePurchasedProductLinesOfThePreviousOwners()
+        {
+            var id = Guid.NewGuid().ToString();
+            var previousOwner = new CustomerOrder { Id = id, CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() };
+            var existingEntity = AbstractTypeFactory<CustomerOrderEntity>.TryCreateInstance().FromModel(previousOwner, new PrimaryKeyResolvingMap());
+            _orderRepositoryMock.Setup(x => x.GetCustomerOrdersByIdsAsync(new[] { id }, It.IsAny<string>())).ReturnsAsync(new[] { existingEntity });
+            var customerToken = PurchasedProductLineCacheRegion.CreateChangeToken(new PurchasedProductLinesRequest { CustomerId = previousOwner.CustomerId });
+            var organizationToken = PurchasedProductLineCacheRegion.CreateChangeToken(new PurchasedProductLinesRequest { OrganizationId = previousOwner.OrganizationId });
+            var service = GetCustomerOrderServiceWithPlatformMemoryCache();
+
+            await service.SaveChangesAsync(new[] { new CustomerOrder { Id = id, CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() } });
+
+            Assert.True(customerToken.HasChanged);
+            Assert.True(organizationToken.HasChanged);
+        }
+
         private CustomerOrderService GetCustomerOrderServiceWithPlatformMemoryCache()
         {
             var memoryCache = new MemoryCache(Options.Create(new MemoryCacheOptions()));
