@@ -93,17 +93,30 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         var orders = WhereNotCancelled(BuildOrderQuery(repository, request));
         var items = WhereNotCancelled(BuildLineItemQuery(repository));
 
+        // Grouped by order, then by day, then by product, instead of counting distinct orders and days:
+        // with two distinct counts, SQL Server aggregates the lines once for each of them.
         var totals = await orders
             .Join(items, order => order.Id, item => item.CustomerOrderId, (order, item) => new { item.ProductId, item.CustomerOrderId, item.Quantity, order.CreatedDate })
+            .GroupBy(x => new { x.ProductId, x.CustomerOrderId, x.CreatedDate })
+            .Select(group => new { group.Key.ProductId, group.Key.CreatedDate, Quantity = group.Sum(x => x.Quantity) })
+            .GroupBy(x => new { x.ProductId, x.CreatedDate.Date })
+            .Select(group => new
+            {
+                group.Key.ProductId,
+                OrdersCount = group.Count(),
+                Quantity = group.Sum(x => x.Quantity),
+                FirstOrderDate = group.Min(x => x.CreatedDate),
+                LastOrderDate = group.Max(x => x.CreatedDate),
+            })
             .GroupBy(x => x.ProductId)
             .Select(group => new
             {
                 ProductId = group.Key,
-                OrdersCount = group.Select(x => x.CustomerOrderId).Distinct().Count(),
+                OrdersCount = group.Sum(x => x.OrdersCount),
                 Quantity = group.Sum(x => x.Quantity),
-                FirstOrderDate = group.Min(x => x.CreatedDate),
-                LastOrderDate = group.Max(x => x.CreatedDate),
-                OrderDaysCount = group.Select(x => x.CreatedDate.Date).Distinct().Count(),
+                FirstOrderDate = group.Min(x => x.FirstOrderDate),
+                LastOrderDate = group.Max(x => x.LastOrderDate),
+                OrderDaysCount = group.Count(),
             })
             .ToListAsync();
 
