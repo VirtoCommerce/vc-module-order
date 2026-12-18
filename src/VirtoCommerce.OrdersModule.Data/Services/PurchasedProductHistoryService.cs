@@ -93,7 +93,7 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         var orders = WhereNotCancelled(BuildOrderQuery(repository, request));
         var items = WhereNotCancelled(BuildLineItemQuery(repository));
 
-        var totals = orders
+        var totals = await orders
             .Join(items, order => order.Id, item => item.CustomerOrderId, (order, item) => new { item.ProductId, item.CustomerOrderId, item.Quantity, order.CreatedDate })
             .GroupBy(x => x.ProductId)
             .Select(group => new
@@ -104,44 +104,51 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
                 FirstOrderDate = group.Min(x => x.CreatedDate),
                 LastOrderDate = group.Max(x => x.CreatedDate),
                 OrderDaysCount = group.Select(x => x.CreatedDate.Date).Distinct().Count(),
-            });
-
-        // The database does the grouping: each product comes back with its line items from its last order only.
-        var rows = await SelectLines(orders, items)
-            .Join(
-                totals,
-                line => new { line.ProductId, line.OrderDate },
-                total => new { total.ProductId, OrderDate = total.LastOrderDate },
-                (line, total) => new { Line = line, total.ProductId, total.OrdersCount, total.Quantity, total.FirstOrderDate, total.OrderDaysCount })
+            })
             .ToListAsync();
 
-        await CalculatePricesAsync(rows.Select(x => x.Line).ToList());
+        if (totals.Count == 0)
+        {
+            return [];
+        }
 
-        return rows
-            .GroupBy(x => x.ProductId)
-            .Select(group =>
+        // Nullable: the platform maps dates through a DateTime? converter, and PostgreSQL fails to translate a list of non-nullable ones.
+        var lastOrderDates = totals.Select(x => (DateTime?)x.LastOrderDate).Distinct().ToList();
+        var lastOrderLines = await SelectLines(orders.Where(x => lastOrderDates.Contains(x.CreatedDate)), items).ToListAsync();
+
+        await CalculatePricesAsync(lastOrderLines);
+
+        var linesByProduct = lastOrderLines.ToLookup(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
+        var summaries = new List<PurchasedProductSummary>();
+
+        foreach (var total in totals)
+        {
+            var lines = linesByProduct[total.ProductId].Where(x => x.OrderDate == total.LastOrderDate).ToList();
+
+            // The last order was cancelled or deleted between the two reads.
+            if (lines.Count == 0)
             {
-                var total = group.First();
+                continue;
+            }
 
-                var lastLine = group
-                    .Select(x => x.Line)
-                    .OrderByDescending(x => x.OrderDate)
-                    .ThenByDescending(x => x.OrderNumber)
-                    .ThenByDescending(x => x.Quantity)
-                    .First();
+            var lastLine = lines
+                .OrderByDescending(x => x.OrderNumber)
+                .ThenByDescending(x => x.Quantity)
+                .First();
 
-                var summary = AbstractTypeFactory<PurchasedProductSummary>.TryCreateInstance();
-                summary.ProductId = total.ProductId;
-                summary.OrdersCount = total.OrdersCount;
-                summary.Quantity = total.Quantity;
-                summary.FirstOrderDate = total.FirstOrderDate;
-                summary.OrderDaysCount = total.OrderDaysCount;
-                summary.LastQuantity = group.Where(x => x.Line.OrderId == lastLine.OrderId).Sum(x => x.Line.Quantity);
-                summary.LastLine = lastLine;
+            var summary = AbstractTypeFactory<PurchasedProductSummary>.TryCreateInstance();
+            summary.ProductId = total.ProductId;
+            summary.OrdersCount = total.OrdersCount;
+            summary.Quantity = total.Quantity;
+            summary.FirstOrderDate = total.FirstOrderDate;
+            summary.OrderDaysCount = total.OrderDaysCount;
+            summary.LastQuantity = lines.Where(x => x.OrderId == lastLine.OrderId).Sum(x => x.Quantity);
+            summary.LastLine = lastLine;
 
-                return summary;
-            })
-            .ToList();
+            summaries.Add(summary);
+        }
+
+        return summaries;
     }
 
     protected virtual IQueryable<CustomerOrderEntity> BuildOrderQuery(IOrderRepository repository, PurchasedProductHistoryRequest request)
