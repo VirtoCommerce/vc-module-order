@@ -62,7 +62,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         SeedOrder("other-store", Customer, Organization, "p4", storeId: "store-2");
         SeedOrder("prototype", Customer, Organization, "p5", isPrototype: true);
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         summaries.Select(x => x.ProductId).Should().BeEquivalentTo("p1", "p2");
     }
@@ -73,7 +73,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         SeedOrder("own", Customer, Organization, "p1");
         SeedOrder("own-other-org", Customer, "org-2", "p2");
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer, OrganizationId = Organization });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer, OrganizationId = Organization });
 
         summaries.Should().ContainSingle().Which.ProductId.Should().Be("p1");
     }
@@ -85,7 +85,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         SeedOrder("colleague", Colleague, Organization, "p2");
         SeedOrder("other-org", "customer-3", "org-2", "p3");
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, OrganizationId = Organization });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, OrganizationId = Organization });
 
         summaries.Select(x => x.ProductId).Should().BeEquivalentTo("p1", "p2");
     }
@@ -99,7 +99,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         _database.SeedOrder(Order("4", Customer, Organization, daysAgo: 4, status: ModuleConstants.CustomerOrderStatus.Cancelled), Item("p1", quantity: 7, price: 9m));
         _database.SeedOrder(Order("5", Customer, Organization, daysAgo: 3), Item("p1", quantity: 7, price: 9m, isCancelled: true), Item("p1", quantity: 1, price: 9m, isGift: true));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         var summary = summaries.Single(x => x.ProductId == "p1");
         summary.OrdersCount.Should().Be(2);
@@ -119,7 +119,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 3, isCancelled: true), Item("p1", quantity: 1, price: 10m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 2), Item("p2", quantity: 1, price: 10m, isCancelled: true));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         summaries.Should().BeEmpty();
     }
@@ -129,7 +129,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 3), Item("p1", quantity: 10, price: 10m), Item("p1", quantity: 100, price: 8m));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         var summary = summaries.Should().ContainSingle().Subject;
         summary.OrdersCount.Should().Be(1);
@@ -145,7 +145,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 0, hour: 1), Item("p1", quantity: 1, price: 10m));
         _database.SeedOrder(Order("3", Customer, Organization, daysAgo: 0, hour: 3), Item("p1", quantity: 1, price: 10m));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         var summary = summaries.Should().ContainSingle().Subject;
         summary.OrdersCount.Should().Be(3);
@@ -159,7 +159,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 1), Item("p1", quantity: 5, price: 10m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 1), Item("p1", quantity: 2, price: 11m));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         var summary = summaries.Should().ContainSingle().Subject;
         summary.LastLine.OrderNumber.Should().Be("2");
@@ -172,7 +172,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 10), Item("p1", quantity: 1, price: 10m), Item("p2", quantity: 1, price: 5m));
         _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 1), Item("p2", quantity: 4, price: 6m));
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         summaries.ToDictionary(x => x.ProductId, x => (x.LastLine.OrderNumber, x.LastQuantity)).Should().BeEquivalentTo(new Dictionary<string, (string, int)>
         {
@@ -202,7 +202,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
                 IsDiscountAmountRounded = true,
             });
 
-        var summaries = await LoadSummariesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         summaries.Should().ContainSingle().Which.LastLine.Should().BeEquivalentTo(new PurchasedProductLine
         {
@@ -393,7 +393,7 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         return _orderDate.AddDays(-daysAgo);
     }
 
-    private Task<IList<PurchasedProductSummary>> LoadSummariesAsync(PurchasedProductHistoryRequest request)
+    private Task<IList<PurchasedProductSummary>> GetSummariesNoCacheAsync(PurchasedProductHistoryRequest request)
     {
         return CreateService(Mock.Of<IPlatformMemoryCache>()).LoadAsync(request);
     }

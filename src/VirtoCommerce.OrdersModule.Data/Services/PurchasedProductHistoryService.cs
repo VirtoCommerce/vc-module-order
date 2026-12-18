@@ -239,6 +239,10 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         }
     }
 
+    /// <summary>
+    /// Computes the line's prices the way <see cref="DefaultCustomerOrderTotalsCalculator"/> computes them for an order line item.
+    /// A project that replaces the calculator should override this method too.
+    /// </summary>
     protected virtual void CalculatePrices(PurchasedProductLine line, Currency currency)
     {
         var price = currency?.RoundingPolicy.RoundMoney(line.Price, currency) ?? line.Price;

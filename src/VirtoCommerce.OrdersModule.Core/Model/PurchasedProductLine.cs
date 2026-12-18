@@ -27,7 +27,11 @@ public class PurchasedProductLine : ICloneable
     /// </summary>
     public decimal Price { get; set; }
 
+    /// <summary>
+    /// Unit price before discounts, rounded by the currency, with tax, as the order shows it.
+    /// </summary>
     public decimal PriceWithTax { get; set; }
+
     public decimal DiscountAmount { get; set; }
     public decimal TaxPercentRate { get; set; }
 
