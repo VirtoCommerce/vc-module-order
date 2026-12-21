@@ -36,12 +36,14 @@ internal static partial class LocalFilteringProxy
     private static partial void LogHostUnreachable(ILogger logger, Exception exception, Socks5Request target);
 
     /// <summary>
-    /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist; a test can
-    /// pass its own predicate to let the relay reach a local test upstream that the real denylist would reject.
+    /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist, and
+    /// <paramref name="isAllowedPort"/> to the real http/https-only allowlist; a test can pass its own predicates
+    /// to let the relay reach a local test upstream that the real denylist/allowlist would reject.
     /// </summary>
-    internal static async Task HandleAsync(TcpClient client, Func<IPAddress, bool> isBlockedAddress = null)
+    internal static async Task HandleAsync(TcpClient client, Func<IPAddress, bool> isBlockedAddress = null, Func<int, bool> isAllowedPort = null)
     {
         isBlockedAddress ??= IsBlockedAddress;
+        isAllowedPort ??= IsAllowedPort;
 
         using (client)
         {
@@ -68,6 +70,15 @@ internal static partial class LocalFilteringProxy
 
                     using var malformedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure, malformedCts.Token);
+                    return;
+                }
+
+                if (!isAllowedPort(request.Port))
+                {
+                    LogDeniedByPolicy(_logger, request);
+
+                    using var disallowedPortCts = new CancellationTokenSource(SetupStepTimeout);
+                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, disallowedPortCts.Token);
                     return;
                 }
 
@@ -144,6 +155,13 @@ internal static partial class LocalFilteringProxy
             // The other direction's relay (or the idle/absolute timeout) already ended the connection.
         }
     }
+
+    private const int HttpPort = 80;
+    private const int HttpsPort = 443;
+
+    // Ordinary external resources (images, stylesheets, fonts) only ever need http/https; any other port
+    // narrows the proxy's reach to exactly that, rather than any port on an otherwise-allowed public address.
+    private static bool IsAllowedPort(int port) => port is HttpPort or HttpsPort;
 
     private static async Task<IPAddress> ResolveAllowedAddressAsync(Socks5Request request, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
     {

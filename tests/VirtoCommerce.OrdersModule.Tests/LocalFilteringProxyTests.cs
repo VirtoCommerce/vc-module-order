@@ -23,13 +23,13 @@ public class LocalFilteringProxyTests
         var logSpy = new LogSpy();
         LocalFilteringProxy.Initialize(logSpy);
 
-        // Act
-        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "127.0.0.1:9999", cancellationToken);
+        // Act: port 443, so the denial can only come from the address check below, not the port allowlist
+        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "127.0.0.1:443", cancellationToken);
 
         // Assert
         reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
             "a loopback target must be denied even when AllowExternalResources is on, the same as any other blocked address");
-        logSpy.Messages.Should().Contain(message => message.Contains("127.0.0.1:9999"),
+        logSpy.Messages.Should().Contain(message => message.Contains("127.0.0.1:443"),
             "a denied connection must be logged with its target, or an operator enabling AllowExternalResources " +
             "later has nothing to tell them why an image never loaded");
     }
@@ -40,8 +40,8 @@ public class LocalFilteringProxyTests
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        // Act
-        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "[::]:9999", cancellationToken);
+        // Act: port 443, so the denial can only come from the address check below, not the port allowlist
+        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "[::]:443", cancellationToken);
 
         // Assert
         reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
@@ -107,6 +107,36 @@ public class LocalFilteringProxyTests
     }
 
     private static async Task AcceptOnceAllowingAnyTargetAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        await LocalFilteringProxy.HandleAsync(client, _ => false, _ => true);
+    }
+
+    [Fact]
+    public async Task Connect_ToDisallowedPortOnAnAllowedAddress_IsDeniedWithConnectionNotAllowed()
+    {
+        // Arrange: a permissive address predicate, but the real port allowlist (http/https only) - an invoice
+        // template only ever needs ordinary web resources, so any other port must stay denied regardless of
+        // how harmless the address itself looks.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var logSpy = new LogSpy();
+        LocalFilteringProxy.Initialize(logSpy);
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyAddress = $"socks5://127.0.0.1:{((IPEndPoint)proxyListener.LocalEndpoint).Port}";
+        var acceptTask = AcceptOnceAllowingAnyAddressAsync(proxyListener, cancellationToken);
+
+        // Act
+        var reply = await SendSocks5ConnectRequestAsync(proxyAddress, "93.184.215.14:8080", cancellationToken);
+        await acceptTask;
+
+        // Assert
+        reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
+            "a publicly-routable address on a non-http(s) port must still be denied - the port allowlist narrows " +
+            "the proxy to ordinary web resources regardless of what the address check alone would allow");
+    }
+
+    private static async Task AcceptOnceAllowingAnyAddressAsync(TcpListener listener, CancellationToken cancellationToken)
     {
         using var client = await listener.AcceptTcpClientAsync(cancellationToken);
         await LocalFilteringProxy.HandleAsync(client, _ => false);

@@ -64,7 +64,7 @@
        the native wkhtmltopdf libraries) rather than as this directory tree. Module.cs's DI registration resolves
        it via ModuleInfo.FullPhysicalPath, matching where this target places it. -->
   <ItemGroup>
-    <_PdfWorkerSource Include="..\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj" />
+    <_PdfWorkerSource Include="..\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj;..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs;..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" />
   </ItemGroup>
   <Target Name="PublishPdfWorker" AfterTargets="Publish"
           Inputs="@(_PdfWorkerSource)"
