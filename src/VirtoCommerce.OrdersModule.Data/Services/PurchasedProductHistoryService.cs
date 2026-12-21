@@ -151,6 +151,7 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
 
         await CalculatePricesAsync(lastOrderLines);
 
+        var orderStatuses = await GetOrderStatusesAsync(repository, request);
         var linesByProduct = lastOrderLines.ToLookup(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
         var summaries = new List<PurchasedProductSummary>();
 
@@ -177,11 +178,23 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
             summary.OrderDaysCount = total.OrderDaysCount;
             summary.LastQuantity = lines.Where(x => x.OrderId == lastLine.OrderId).Sum(x => x.Quantity);
             summary.LastLine = lastLine;
+            summary.OrderStatuses = orderStatuses[total.ProductId].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             summaries.Add(summary);
         }
 
         return summaries;
+    }
+
+    protected virtual async Task<ILookup<string, string>> GetOrderStatusesAsync(IOrderRepository repository, PurchasedProductHistoryRequest request)
+    {
+        var statuses = await BuildOrderQuery(repository, request)
+            .Join(BuildLineItemQuery(repository), order => order.Id, item => item.CustomerOrderId, (order, item) => new { item.ProductId, order.Status })
+            .Where(x => !string.IsNullOrEmpty(x.Status))
+            .Distinct()
+            .ToListAsync();
+
+        return statuses.ToLookup(x => x.ProductId, x => x.Status, StringComparer.OrdinalIgnoreCase);
     }
 
     protected virtual IQueryable<CustomerOrderEntity> BuildOrderQuery(IOrderRepository repository, PurchasedProductHistoryRequest request)

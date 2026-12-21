@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.OrdersModule.Core.Model;
@@ -28,11 +30,17 @@ public class PurchasedProductSummary : ICloneable
     /// </summary>
     public PurchasedProductLine LastLine { get; set; }
 
+    /// <summary>
+    /// Statuses of all orders with the product, cancelled ones included.
+    /// </summary>
+    public IList<string> OrderStatuses { get; set; } = [];
+
     public virtual object Clone()
     {
         var result = (PurchasedProductSummary)MemberwiseClone();
 
         result.LastLine = LastLine?.CloneTyped();
+        result.OrderStatuses = OrderStatuses?.ToList();
 
         return result;
     }

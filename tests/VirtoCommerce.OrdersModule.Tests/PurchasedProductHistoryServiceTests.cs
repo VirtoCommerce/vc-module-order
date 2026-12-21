@@ -126,6 +126,25 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSummariesNoCacheAsync_TakesTheStatusesOfAllOrdersWithTheProduct_CancelledOnesIncluded()
+    {
+        _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 5, status: "Completed"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 4, status: "completed"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("3", Customer, Organization, daysAgo: 3, status: ModuleConstants.CustomerOrderStatus.Cancelled), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("4", Customer, Organization, daysAgo: 2, status: "Processing"), Item("p1", quantity: 1, price: 10m, isCancelled: true), Item("p2", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("5", Customer, Organization, daysAgo: 1, status: "Shipped"), Item("p1", quantity: 1, price: 10m, isGift: true));
+        _database.SeedOrder(Order("6", "another-customer", Organization, status: "Rejected"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("7", Customer, Organization, status: "Draft", isPrototype: true), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("8", Customer, Organization, status: ""), Item("p1", quantity: 1, price: 10m));
+
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+
+        summaries.Single(x => x.ProductId == "p1").OrderStatuses.Select(x => x.ToUpperInvariant())
+            .Should().BeEquivalentTo("COMPLETED", "CANCELLED", "PROCESSING");
+        summaries.Single(x => x.ProductId == "p2").OrderStatuses.Should().Equal("Processing");
+    }
+
+    [Fact]
     public async Task GetSummariesNoCacheAsync_ProductTwiceInTheLastOrder_SumsTheLastQuantity_AndKeepsTheLargerLine()
     {
         _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 3), Item("p1", quantity: 10, price: 10m), Item("p1", quantity: 100, price: 8m));
@@ -388,12 +407,14 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         var summaries = await service.GetSummariesAsync(request);
         summaries[0].Quantity = 100;
         summaries[0].LastLine.Quantity = 100;
+        summaries[0].OrderStatuses.Clear();
         summaries.Clear();
         var cached = await service.GetSummariesAsync(request);
 
         var summary = cached.Should().ContainSingle().Subject;
         summary.Quantity.Should().Be(1);
         summary.LastLine.Quantity.Should().Be(1);
+        summary.OrderStatuses.Should().Equal("New");
     }
 
     [Fact]
