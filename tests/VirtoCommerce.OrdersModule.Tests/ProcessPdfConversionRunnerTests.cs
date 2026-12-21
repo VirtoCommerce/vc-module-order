@@ -21,7 +21,7 @@ public class ProcessPdfConversionRunnerTests
         using var process = StartHangingProcess();
 
         // Act
-        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromMilliseconds(200));
+        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
 
         // Assert
         completedInTime.Should().BeFalse("the process never exits on its own - it must be reported as timed out, not succeeded");
@@ -47,7 +47,7 @@ public class ProcessPdfConversionRunnerTests
         process.Start();
 
         // Act
-        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromSeconds(30));
+        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         // Assert
         completedInTime.Should().BeTrue();
@@ -65,8 +65,8 @@ public class ProcessPdfConversionRunnerTests
         var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8" };
 
         // Act
-        var hangingConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromMilliseconds(500));
-        var fastConversion = runner.ConvertAsync(fastHtml, settings, TimeSpan.FromSeconds(30));
+        var hangingConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        var fastConversion = runner.ConvertAsync(fastHtml, settings, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         var timeoutGuard = Task.Delay(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
         var fastConversionCompletedFirst = await Task.WhenAny(fastConversion, timeoutGuard) == fastConversion;
 
@@ -77,6 +77,29 @@ public class ProcessPdfConversionRunnerTests
         var hangingAct = () => hangingConversion;
         await hangingAct.Should().ThrowAsync<TimeoutException>(
             "the hanging conversion must still fail on its own timeout, even though it no longer blocks anyone else");
+    }
+
+    [Fact]
+    public async Task ConvertAsync_WhenConcurrencyLimitIsReached_QueuedCallRespectsCancellationWithoutRunning()
+    {
+        // Arrange
+        await using var deadServer = DeadHttpServer.Start();
+        var runner = new ProcessPdfConversionRunner(maxConcurrentConversions: 1);
+        var hangingHtml = $"<html><body><img src=\"http://127.0.0.1:{deadServer.Port}/\"></body></html>";
+        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8" };
+        var firstConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        using var queuedCallCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        // Act
+        var queuedAct = () => runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(30), queuedCallCts.Token);
+
+        // Assert
+        await queuedAct.Should().ThrowAsync<OperationCanceledException>(
+            "a second conversion queued behind MaxConcurrentConversions=1 must respect its own cancellation instead " +
+            "of waiting for the slot the hanging conversion is still holding");
+        var firstAct = () => firstConversion;
+        await firstAct.Should().ThrowAsync<TimeoutException>(
+            "the first conversion must still fail on its own timeout, unaffected by the second call's cancellation");
     }
 
     private static Process StartHangingProcess()

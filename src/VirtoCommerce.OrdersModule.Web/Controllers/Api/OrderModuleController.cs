@@ -632,7 +632,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         [Route("invoice/{orderNumber}")]
         [Authorize(ModuleConstants.Security.Permissions.DownloadInvoice)]
         [SwaggerFileResponse]
-        public async Task<ActionResult> GetInvoicePdf(string orderNumber)
+        public async Task<ActionResult> GetInvoicePdf(string orderNumber, CancellationToken cancellationToken)
         {
             var order = await customerOrderDataProtectionService.GetByNumberAsync(orderNumber);
             if (order == null)
@@ -657,7 +657,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new InvalidOperationException("Document could not be rendered because InvoiceEmailNotification template is empty.");
             }
 
-            var result = await GeneratePdf(message.Body);
+            var result = await GeneratePdf(message.Body, cancellationToken);
 
             return new FileContentResult(result, "application/pdf");
         }
@@ -764,7 +764,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        internal async Task<byte[]> GeneratePdf(string htmlContent)
+        internal async Task<byte[]> GeneratePdf(string htmlContent, CancellationToken cancellationToken = default)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
             var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
@@ -779,7 +779,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Proxy = proxy,
             };
 
-            return await pdfConversionRunner.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout);
+            return await pdfConversionRunner.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout, cancellationToken);
         }
 
         /// <summary>

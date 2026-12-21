@@ -126,14 +126,19 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<IndexPurchasedProductsCustomerOrderChangedEventHandler>();
             serviceCollection.AddTransient<PurchasedProductIndexationSettingChangedEventHandler>();
 
-            serviceCollection.AddSingleton<IPdfConversionRunner>(_ =>
-                new ProcessPdfConversionRunner(Path.Combine(ModuleInfo.FullPhysicalPath, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll")));
+            serviceCollection.AddSingleton<IPdfConversionRunner>(provider =>
+            {
+                var workerDllPath = Path.Combine(ModuleInfo.FullPhysicalPath, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+                var maxConcurrentConversions = provider.GetRequiredService<IOptions<HtmlToPdfOptions>>().Value.MaxConcurrentConversions;
+                return new ProcessPdfConversionRunner(workerDllPath, maxConcurrentConversions);
+            });
             serviceCollection.AddOptions<HtmlToPdfOptions>()
                 .Configure<IConfiguration>((opts, config) =>
                 {
                     config.GetSection("HtmlToPdf").Bind(opts);
                 })
-                .Validate(opts => opts.ConversionTimeout > TimeSpan.Zero, "HtmlToPdf:ConversionTimeout must be a positive timeout.");
+                .Validate(opts => opts.ConversionTimeout > TimeSpan.Zero, "HtmlToPdf:ConversionTimeout must be a positive timeout.")
+                .Validate(opts => opts.MaxConcurrentConversions > 0, "HtmlToPdf:MaxConcurrentConversions must be a positive number.");
 
             serviceCollection.AddTransient<IIndexedCustomerOrderSearchService, IndexedCustomerOrderSearchService>();
 

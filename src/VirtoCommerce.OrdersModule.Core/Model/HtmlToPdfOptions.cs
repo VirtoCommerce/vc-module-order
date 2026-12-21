@@ -12,5 +12,6 @@ namespace VirtoCommerce.OrdersModule.Core.Model
         //use for wkhtmltox's process
         public string Arguments { get; set; } = "--dpi 300 --print-media-type --page-size A4 --encoding \"utf - 8\" --viewport-size \"1920x1080\" ";
         public TimeSpan ConversionTimeout { get; set; } = TimeSpan.FromMinutes(10);
+        public int MaxConcurrentConversions { get; set; } = 4;
     }
 }

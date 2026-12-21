@@ -48,7 +48,7 @@ public partial class InvoicePdfLogoRenderingTests
             var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: true, defaultValue: false));
 
             // Act
-            var pdfBytes = await controller.GeneratePdf(html);
+            var pdfBytes = await controller.GeneratePdf(html, TestContext.Current.CancellationToken);
 
             // Assert
             var pdfText = Encoding.Latin1.GetString(pdfBytes);
@@ -89,7 +89,7 @@ public partial class InvoicePdfLogoRenderingTests
             var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: false, defaultValue: false));
 
             // Act
-            var pdfBytes = await controller.GeneratePdf(html);
+            var pdfBytes = await controller.GeneratePdf(html, TestContext.Current.CancellationToken);
 
             // Assert
             var pdfText = Encoding.Latin1.GetString(pdfBytes);
@@ -110,6 +110,31 @@ public partial class InvoicePdfLogoRenderingTests
     }
 
     [Fact]
+    public async Task GeneratePdf_WhenTemplateContainsScript_DoesNotExecuteJavascript()
+    {
+        // Arrange
+        var scriptInjectedImageTag = $"<script>document.write('<img src=\"data:image/png;base64,{Convert.ToBase64String(SecretImagePngBytes)}\">');</script>";
+        var html = RenderInvoiceHtml().Replace("</body>", scriptInjectedImageTag + "</body>");
+        html.Should().Contain(scriptInjectedImageTag,
+            "the injected <script> tag must actually be present in the rendered HTML, or the assertion below " +
+            "would pass vacuously if the template's </body> ever changed (case, whitespace)");
+        var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: false, defaultValue: false));
+
+        // Act
+        var pdfBytes = await controller.GeneratePdf(html, TestContext.Current.CancellationToken);
+
+        // Assert
+        var pdfText = Encoding.Latin1.GetString(pdfBytes);
+        EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
+            "the embedded data: URI logo must still render, proving the renderer actually processed this " +
+            "document rather than failing silently");
+        ContainsImageObjectWithDimensions(pdfText, SecretImageWidth, SecretImageHeight).Should().BeFalse(
+            "the script-injected image must never appear, since EnableJavascript=false must stop the <script> " +
+            "from ever running - checked by its distinctive dimensions for the same reason as the file-access " +
+            "tests above");
+    }
+
+    [Fact]
     public async Task GeneratePdf_WithExternalResourcesDeniedByDefault_SendsTheUnresolvedHostNameToTheProxy()
     {
         // Arrange: every other test here uses an IP literal, which the real renderer could in principle have
@@ -125,7 +150,7 @@ public partial class InvoicePdfLogoRenderingTests
         var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: false, defaultValue: false));
 
         // Act
-        await controller.GeneratePdf(html);
+        await controller.GeneratePdf(html, TestContext.Current.CancellationToken);
 
         // Assert
         logSpy.Messages.Should().Contain(message => message.Contains($"{ProbeHost}:80"),

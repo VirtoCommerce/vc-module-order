@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
@@ -29,15 +30,15 @@ public class InvoicePdfGenerationTests
         PdfConversionSettings capturedSettings = null;
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
-            .Callback<string, PdfConversionSettings, TimeSpan>((_, settings, _) => capturedSettings = settings)
+            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, PdfConversionSettings, TimeSpan, CancellationToken>((_, settings, _, _) => capturedSettings = settings)
             .ReturnsAsync([]);
 
         var descriptor = ModuleConstants.Settings.General.InvoicePdfAllowExternalResources;
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: null, defaultValue: descriptor.DefaultValue));
 
         // Act
-        await controller.GeneratePdf(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         capturedSettings.Should().NotBeNull();
@@ -52,14 +53,14 @@ public class InvoicePdfGenerationTests
         PdfConversionSettings capturedSettings = null;
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
-            .Callback<string, PdfConversionSettings, TimeSpan>((_, settings, _) => capturedSettings = settings)
+            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, PdfConversionSettings, TimeSpan, CancellationToken>((_, settings, _, _) => capturedSettings = settings)
             .ReturnsAsync([]);
 
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: true, defaultValue: false));
 
         // Act
-        await controller.GeneratePdf(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         capturedSettings.Proxy.Should().Be(LocalFilteringProxy.Address,
@@ -73,14 +74,14 @@ public class InvoicePdfGenerationTests
         PdfConversionSettings capturedSettings = null;
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
-            .Callback<string, PdfConversionSettings, TimeSpan>((_, settings, _) => capturedSettings = settings)
+            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, PdfConversionSettings, TimeSpan, CancellationToken>((_, settings, _, _) => capturedSettings = settings)
             .ReturnsAsync([]);
 
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: false, defaultValue: true));
 
         // Act
-        await controller.GeneratePdf(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         capturedSettings.Proxy.Should().Be(LocalDenyProxy.Address,
@@ -95,8 +96,8 @@ public class InvoicePdfGenerationTests
         TimeSpan capturedTimeout = default;
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
-            .Callback<string, PdfConversionSettings, TimeSpan>((_, settings, timeout) =>
+            .Setup(x => x.ConvertAsync(MaliciousHtmlContent, It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, PdfConversionSettings, TimeSpan, CancellationToken>((_, settings, timeout, _) =>
             {
                 capturedSettings = settings;
                 capturedTimeout = timeout;
@@ -115,7 +116,7 @@ public class InvoicePdfGenerationTests
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false), options);
 
         // Act
-        await controller.GeneratePdf(MaliciousHtmlContent);
+        await controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         capturedSettings.PaperSize.Should().Be(options.PaperSize);
@@ -132,13 +133,13 @@ public class InvoicePdfGenerationTests
         // Arrange
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(It.IsAny<string>(), It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
+            .Setup(x => x.ConvertAsync(It.IsAny<string>(), It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("PDF generation did not complete within 00:00:00.0500000."));
 
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false));
 
         // Act
-        var act = () => controller.GeneratePdf(MaliciousHtmlContent);
+        var act = () => controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         await act.Should().ThrowAsync<TimeoutException>(
@@ -151,13 +152,13 @@ public class InvoicePdfGenerationTests
         // Arrange
         var runnerMock = new Mock<IPdfConversionRunner>();
         runnerMock
-            .Setup(x => x.ConvertAsync(It.IsAny<string>(), It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>()))
+            .Setup(x => x.ConvertAsync(It.IsAny<string>(), It.IsAny<PdfConversionSettings>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("PDF generation failed (exit code 1): boom"));
 
         var controller = CreateController(runnerMock.Object, CreateSettingsManager(storedValue: false, defaultValue: false));
 
         // Act
-        var act = () => controller.GeneratePdf(MaliciousHtmlContent);
+        var act = () => controller.GeneratePdf(MaliciousHtmlContent, TestContext.Current.CancellationToken);
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>(

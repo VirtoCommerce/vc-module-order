@@ -16,13 +16,28 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 {
     private readonly string _workerDllPath;
+    private readonly SemaphoreSlim _concurrencyLimiter;
 
-    public ProcessPdfConversionRunner(string workerDllPath = null)
+    public ProcessPdfConversionRunner(string workerDllPath = null, int maxConcurrentConversions = 4)
     {
         _workerDllPath = workerDllPath ?? Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+        _concurrencyLimiter = new SemaphoreSlim(maxConcurrentConversions, maxConcurrentConversions);
     }
 
-    public async Task<byte[]> ConvertAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout)
+    public async Task<byte[]> ConvertAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        await _concurrencyLimiter.WaitAsync(cancellationToken);
+        try
+        {
+            return await ConvertCoreAsync(htmlContent, settings, timeout, cancellationToken);
+        }
+        finally
+        {
+            _concurrencyLimiter.Release();
+        }
+    }
+
+    private async Task<byte[]> ConvertCoreAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var workDir = Directory.CreateTempSubdirectory("vc-invoice-pdf-");
 
@@ -32,7 +47,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             var outputFilePath = Path.Combine(workDir.FullName, "output.pdf");
             var requestFilePath = Path.Combine(workDir.FullName, "request.json");
 
-            await File.WriteAllTextAsync(htmlFilePath, htmlContent);
+            await File.WriteAllTextAsync(htmlFilePath, htmlContent, cancellationToken);
 
             var request = new PdfConversionRequest
             {
@@ -40,7 +55,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 OutputFilePath = outputFilePath,
                 Settings = settings,
             };
-            await File.WriteAllTextAsync(requestFilePath, JsonSerializer.Serialize(request));
+            await File.WriteAllTextAsync(requestFilePath, JsonSerializer.Serialize(request), cancellationToken);
 
             using var process = new Process
             {
@@ -57,9 +72,10 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             process.Start();
             var stderrTask = process.StandardError.ReadToEndAsync();
 
-            if (!await WaitForExitOrKillAsync(process, timeout))
+            if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken))
             {
                 await ObserveAsync(stderrTask);
+                cancellationToken.ThrowIfCancellationRequested();
                 throw new TimeoutException($"PDF generation did not complete within {timeout}.");
             }
 
@@ -69,7 +85,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 throw new InvalidOperationException($"PDF generation failed (exit code {process.ExitCode}): {stderr}");
             }
 
-            return await File.ReadAllBytesAsync(outputFilePath);
+            return await File.ReadAllBytesAsync(outputFilePath, cancellationToken);
         }
         finally
         {
@@ -79,16 +95,18 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 
     /// <summary>
     /// Waits for <paramref name="process"/> to exit, killing its whole tree and returning
-    /// <see langword="false"/> if it is still running after <paramref name="timeout"/>. Internal so the one
-    /// real (non-mocked) test can exercise it directly against a hung process.
+    /// <see langword="false"/> if it is still running after <paramref name="timeout"/> or
+    /// <paramref name="cancellationToken"/> is cancelled first. Internal so the one real (non-mocked) test can
+    /// exercise it directly against a hung process.
     /// </summary>
-    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout)
+    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        using var cts = new CancellationTokenSource(timeout);
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
 
         try
         {
-            await process.WaitForExitAsync(cts.Token);
+            await process.WaitForExitAsync(linkedCts.Token);
             return true;
         }
         catch (OperationCanceledException)
