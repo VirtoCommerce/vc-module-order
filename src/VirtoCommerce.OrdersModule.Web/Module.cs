@@ -3,8 +3,6 @@ using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using DinkToPdf;
-using DinkToPdf.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
@@ -128,7 +126,7 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<IndexPurchasedProductsCustomerOrderChangedEventHandler>();
             serviceCollection.AddTransient<PurchasedProductIndexationSettingChangedEventHandler>();
 
-            serviceCollection.AddSingleton(typeof(IConverter), new SynchronizedConverter(new PdfTools()));
+            serviceCollection.AddSingleton<IPdfConversionRunner, ProcessPdfConversionRunner>();
             serviceCollection.AddOptions<HtmlToPdfOptions>()
                 .Configure<IConfiguration>((opts, config) =>
                 {

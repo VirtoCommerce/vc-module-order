@@ -46,4 +46,22 @@
     </ItemGroup>
     <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('%(_DinkToPdfNativeLib.Identity)')" />
   </Target>
+
+  <!-- ProcessPdfConversionRunnerTests needs the real worker next to this project's own output (as in production -
+       see VirtoCommerce.OrdersModule.Web.csproj's PublishPdfWorker), plus HangingTestProcess as a stand-in for a
+       process that never returns. -->
+  <ItemGroup>
+    <_PdfWorkerSource Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj" />
+    <_HangingTestProcessSource Include="..\HangingTestProcess\Program.cs;..\HangingTestProcess\HangingTestProcess.csproj" />
+  </ItemGroup>
+  <Target Name="PublishPdfWorkerForTests" AfterTargets="Build"
+          Inputs="@(_PdfWorkerSource)"
+          Outputs="$(OutDir)PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.dll">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)PdfWorker&quot;" />
+  </Target>
+  <Target Name="PublishHangingTestProcessForTests" AfterTargets="Build"
+          Inputs="@(_HangingTestProcessSource)"
+          Outputs="$(OutDir)HangingTestProcess\HangingTestProcess.dll">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\HangingTestProcess\HangingTestProcess.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)HangingTestProcess&quot;" />
+  </Target>
 </Project>

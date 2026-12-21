@@ -1,0 +1,144 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using VirtoCommerce.OrdersModule.Core.Model;
+
+namespace VirtoCommerce.OrdersModule.Web.Pdf;
+
+/// <summary>
+/// Runs the VirtoCommerce.OrdersModule.PdfWorker executable in its own process per conversion, so a
+/// wkhtmltopdf call that never returns can be killed on timeout instead of blocking the shared, not
+/// thread-safe <c>DinkToPdf.SynchronizedConverter</c> for every other conversion.
+/// </summary>
+public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
+{
+    private static readonly string WorkerDllPath = Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+
+    public async Task<byte[]> ConvertAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout)
+    {
+        var workDir = Directory.CreateTempSubdirectory("vc-invoice-pdf-");
+
+        try
+        {
+            var htmlFilePath = Path.Combine(workDir.FullName, "input.html");
+            var outputFilePath = Path.Combine(workDir.FullName, "output.pdf");
+            var requestFilePath = Path.Combine(workDir.FullName, "request.json");
+
+            await File.WriteAllTextAsync(htmlFilePath, htmlContent);
+
+            var request = new PdfConversionRequest
+            {
+                HtmlFilePath = htmlFilePath,
+                OutputFilePath = outputFilePath,
+                Settings = settings,
+            };
+            await File.WriteAllTextAsync(requestFilePath, JsonSerializer.Serialize(request));
+
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ResolveDotNetExecutable(),
+                    ArgumentList = { WorkerDllPath, requestFilePath },
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                },
+            };
+
+            process.Start();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
+            if (!await WaitForExitOrKillAsync(process, timeout))
+            {
+                await ObserveAsync(stderrTask);
+                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
+            }
+
+            var stderr = await stderrTask;
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"PDF generation failed (exit code {process.ExitCode}): {stderr}");
+            }
+
+            return await File.ReadAllBytesAsync(outputFilePath);
+        }
+        finally
+        {
+            TryDeleteDirectory(workDir.FullName);
+        }
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="process"/> to exit, killing its whole tree and returning
+    /// <see langword="false"/> if it is still running after <paramref name="timeout"/>. Internal so the one
+    /// real (non-mocked) test can exercise it directly against a hung process.
+    /// </summary>
+    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+
+        try
+        {
+            await process.WaitForExitAsync(cts.Token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            return false;
+        }
+    }
+
+    private static string ResolveDotNetExecutable()
+    {
+        var currentProcessPath = Environment.ProcessPath;
+        var currentProcessName = string.IsNullOrEmpty(currentProcessPath) ? null : Path.GetFileNameWithoutExtension(currentProcessPath);
+
+        return string.Equals(currentProcessName, "dotnet", StringComparison.OrdinalIgnoreCase)
+            ? currentProcessPath
+            : "dotnet";
+    }
+
+    private static async Task ObserveAsync(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (Exception)
+        {
+            // Only prevents an unobserved task exception; the caller is already failing for a better reason.
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Already exited between the check and the call - nothing to do.
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup; a lingering temp dir is not worth failing the request over.
+        }
+    }
+}

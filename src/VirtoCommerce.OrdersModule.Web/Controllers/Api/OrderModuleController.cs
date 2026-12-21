@@ -5,8 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using DinkToPdf;
-using DinkToPdf.Contracts;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Authorization;
@@ -64,7 +62,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         INotificationSearchService notificationSearchService,
         ICustomerOrderTotalsCalculator totalsCalculator,
         IAuthorizationService authorizationService,
-        IConverter converter,
+        IPdfConversionRunner pdfConversionRunner,
         IConfiguration configuration,
         IOptions<HtmlToPdfOptions> htmlToPdfOptions,
         IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
@@ -766,63 +764,22 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        private static readonly SemaphoreSlim _conversionGate = new(1, 1);
-
         internal async Task<byte[]> GeneratePdf(string htmlContent)
         {
             var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
             var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
 
-            var doc = new HtmlToPdfDocument
+            var settings = new PdfConversionSettings
             {
-                GlobalSettings = {
-                    PaperSize = EnumUtility.SafeParse(htmlToPdfOptions.Value.PaperSize, PaperKind.A4),
-                    ViewportSize = htmlToPdfOptions.Value.ViewportSize,
-                    DPI = htmlToPdfOptions.Value.DPI
-                },
-                Objects = {
-                    new ObjectSettings {
-                        HtmlContent = htmlContent,
-                        WebSettings = {
-                            DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
-                            MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
-                            EnableJavascript = false,
-                        },
-                        LoadSettings = {
-                            BlockLocalFileAccess = true,
-                            Proxy = proxy,
-                        },
-                    }
-                }
+                PaperSize = htmlToPdfOptions.Value.PaperSize,
+                ViewportSize = htmlToPdfOptions.Value.ViewportSize,
+                DPI = htmlToPdfOptions.Value.DPI,
+                DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
+                MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
+                Proxy = proxy,
             };
 
-            var timeout = htmlToPdfOptions.Value.ConversionTimeout;
-
-            if (!await _conversionGate.WaitAsync(timeout))
-            {
-                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
-            }
-
-            var conversionTask = Task.Run(() =>
-            {
-                try
-                {
-                    return converter.Convert(doc);
-                }
-                finally
-                {
-                    _conversionGate.Release();
-                }
-            });
-
-            try
-            {
-                return await conversionTask.WaitAsync(timeout);
-            }
-            catch (TimeoutException)
-            {
-                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
-            }
+            return await pdfConversionRunner.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout);
         }
 
         /// <summary>

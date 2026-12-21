@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
-using DinkToPdf.Contracts;
 using FluentAssertions;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
@@ -19,6 +18,7 @@ using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model.Search;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Web.Controllers.Api;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.Platform.Caching;
 using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.Platform.Core.ChangeLog;
@@ -80,7 +80,7 @@ public class OrderModuleControllerSecurityTests
             notificationSearchService: null,
             totalsCalculator: null,
             authorizationService,
-            converter: Mock.Of<IConverter>(),
+            pdfConversionRunner: Mock.Of<IPdfConversionRunner>(),
             configuration: null,
             htmlToPdfOptions: Options.Create(new HtmlToPdfOptions()),
             outputJsonSerializerSettings: Options.Create(new OutputJsonSerializerSettings()),

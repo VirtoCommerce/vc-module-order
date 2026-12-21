@@ -4,8 +4,6 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using DinkToPdf;
-using DinkToPdf.Contracts;
 using FluentAssertions;
 using Scriban;
 using Scriban.Runtime;
@@ -25,12 +23,8 @@ public partial class InvoicePdfLogoRenderingTests
     private const int SecretImageWidth = 137;
     private const int SecretImageHeight = 59;
 
-    // A SynchronizedConverter serializes every Convert() call onto one native worker thread (wkhtmltox has
-    // to stay on the thread that initialised it), unlike BasicConverter: a second BasicConverter call, even
-    // from a new Task.Run thread, has proven to hang in CI. Sharing one instance lets both tests below make
-    // a real conversion instead of only mocking IConverter - the renderer's own network/file blocking is
-    // what these tests actually verify.
-    private static readonly IConverter _realConverter = new SynchronizedConverter(new PdfTools());
+    // Real out-of-process worker (not mocked) so these tests exercise the renderer's own network/file blocking end-to-end.
+    private static readonly IPdfConversionRunner _realRunner = new ProcessPdfConversionRunner();
 
     private static bool ContainsImageObjectWithDimensions(string pdfText, int width, int height) =>
         Regex.IsMatch(pdfText, $@"/Width\s+{width}\s*\r?\n?\s*/Height\s+{height}", RegexOptions.Singleline);
@@ -51,7 +45,7 @@ public partial class InvoicePdfLogoRenderingTests
             html.Should().Contain(loopbackImageTag).And.Contain(secretFileImageTag,
                 "both injected <img> tags must actually be present in the rendered HTML, or the negative " +
                 "assertions below would pass vacuously if the template's </body> ever changed (case, whitespace)");
-            var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: true, defaultValue: false));
+            var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: true, defaultValue: false));
 
             // Act
             var pdfBytes = await controller.GeneratePdf(html);
@@ -79,9 +73,7 @@ public partial class InvoicePdfLogoRenderingTests
     [Fact]
     public async Task GeneratePdf_WithExternalResourcesDeniedByDefault_StillRendersEmbeddedLogoDeniesLoopbackImageAndLocalFile()
     {
-        // Arrange: the ticket's own fix-item-3 scenario (file:// read + outbound SSRF) ran only against a
-        // mocked IConverter until now - the default (AllowExternalResources=false) path never met the real
-        // renderer. Mirrors the allowed-resources test above, through the deny-everything proxy instead.
+        // Arrange: mirrors the allowed-resources test above, through the deny-everything proxy instead.
         await using var server = RecordingHttpServer.Start();
         var secretFilePath = Path.GetTempFileName();
         await File.WriteAllBytesAsync(secretFilePath, SecretImagePngBytes, TestContext.Current.CancellationToken);
@@ -94,7 +86,7 @@ public partial class InvoicePdfLogoRenderingTests
             html.Should().Contain(loopbackImageTag).And.Contain(secretFileImageTag,
                 "both injected <img> tags must actually be present in the rendered HTML, or the negative " +
                 "assertions below would pass vacuously if the template's </body> ever changed (case, whitespace)");
-            var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: false, defaultValue: false));
+            var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: false, defaultValue: false));
 
             // Act
             var pdfBytes = await controller.GeneratePdf(html);
@@ -130,7 +122,7 @@ public partial class InvoicePdfLogoRenderingTests
         var httpImageTag = $"<img src=\"http://{ProbeHost}/evil.png\">";
         var httpsImageTag = $"<img src=\"https://{ProbeHost}/evil.png\">";
         var html = RenderInvoiceHtml().Replace("</body>", httpImageTag + httpsImageTag + "</body>");
-        var controller = CreateController(_realConverter, CreateSettingsManager(storedValue: false, defaultValue: false));
+        var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: false, defaultValue: false));
 
         // Act
         await controller.GeneratePdf(html);

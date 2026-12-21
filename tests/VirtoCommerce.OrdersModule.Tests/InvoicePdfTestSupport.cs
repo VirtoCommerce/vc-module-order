@@ -6,7 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using DinkToPdf.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
@@ -18,6 +17,7 @@ using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Web.Controllers.Api;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.Platform.Core.ChangeLog;
 using VirtoCommerce.Platform.Core.Json;
@@ -106,7 +106,7 @@ internal static class InvoicePdfTestSupport
         }
     }
 
-    public static OrderModuleController CreateController(IConverter converter, ISettingsManager settingsManager, HtmlToPdfOptions htmlToPdfOptions = null)
+    public static OrderModuleController CreateController(IPdfConversionRunner pdfConversionRunner, ISettingsManager settingsManager, HtmlToPdfOptions htmlToPdfOptions = null)
     {
         return new OrderModuleController(
             Mock.Of<ICustomerOrderService>(),
@@ -123,7 +123,7 @@ internal static class InvoicePdfTestSupport
             Mock.Of<INotificationSearchService>(),
             Mock.Of<ICustomerOrderTotalsCalculator>(),
             Mock.Of<IAuthorizationService>(),
-            converter,
+            pdfConversionRunner,
             Mock.Of<IConfiguration>(),
             Options.Create(htmlToPdfOptions ?? new HtmlToPdfOptions()),
             Options.Create(new OutputJsonSerializerSettings()),

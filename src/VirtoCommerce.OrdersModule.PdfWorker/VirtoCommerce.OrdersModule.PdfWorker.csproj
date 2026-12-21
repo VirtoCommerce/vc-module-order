@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Always launched as "dotnet VirtoCommerce.OrdersModule.PdfWorker.dll" (see ProcessPdfConversionRunner) -
+         a native apphost would only match the build machine's own OS. -->
+    <UseAppHost>false</UseAppHost>
+    <!-- DinkToPdfCopy only ships version-specific RIDs (win7-x64/x86), harmless here. -->
+    <NoWarn>$(NoWarn);NETSDK1206</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Project is not a test project -->
+    <SonarQubeTestProject>false</SonarQubeTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
+  </ItemGroup>
+
+  <!-- .NET's native-library resolver only finds a dependency sitting flat next to the executable, not in
+       DinkToPdfCopy's nested "runtimes/<rid>/native" folders - copy every OS's flavor flat since the module's
+       deployment target is unknown; each OS's loader only recognizes its own extension. -->
+  <ItemGroup>
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\win7-x64\native\libwkhtmltox.dll" />
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\linux-x64\native\libwkhtmltox.so" />
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\osx-x64\native\libwkhtmltox.dylib" />
+  </ItemGroup>
+  <Target Name="CopyDinkToPdfNativeLibraryFlat" AfterTargets="Build;Publish">
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(OutDir)" Condition="'$(OutDir)' != ''" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(PublishDir)" Condition="'$(PublishDir)' != ''" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
