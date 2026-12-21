@@ -20,6 +20,8 @@ namespace VirtoCommerce.OrdersModule.Data.Services;
 
 public class PurchasedProductHistoryService : IPurchasedProductHistoryService
 {
+    private const int DefaultQueryBatchSize = 1000;
+
     private readonly Func<IOrderRepository> _repositoryFactory;
     private readonly IPlatformMemoryCache _platformMemoryCache;
     private readonly ICurrencyService _currencyService;
@@ -77,7 +79,7 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
     /// The most values one query filters by. EF sends each value of a list as its own SQL parameter,
     /// and SQL Server takes at most 2,100 parameters in one command.
     /// </summary>
-    protected virtual int QueryBatchSize => 1000;
+    protected virtual int QueryBatchSize => DefaultQueryBatchSize;
 
     protected virtual void EnsureScope(PurchasedProductHistoryRequest request)
     {
