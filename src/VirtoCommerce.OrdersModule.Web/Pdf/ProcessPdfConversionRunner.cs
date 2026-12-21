@@ -15,7 +15,12 @@ namespace VirtoCommerce.OrdersModule.Web.Pdf;
 /// </summary>
 public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 {
-    private static readonly string WorkerDllPath = Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+    private readonly string _workerDllPath;
+
+    public ProcessPdfConversionRunner(string workerDllPath = null)
+    {
+        _workerDllPath = workerDllPath ?? Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+    }
 
     public async Task<byte[]> ConvertAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout)
     {
@@ -42,7 +47,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = ResolveDotNetExecutable(),
-                    ArgumentList = { WorkerDllPath, requestFilePath },
+                    ArgumentList = { _workerDllPath, requestFilePath },
                     UseShellExecute = false,
                     RedirectStandardError = true,
                     CreateNoWindow = true,

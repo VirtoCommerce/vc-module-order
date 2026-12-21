@@ -126,7 +126,8 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<IndexPurchasedProductsCustomerOrderChangedEventHandler>();
             serviceCollection.AddTransient<PurchasedProductIndexationSettingChangedEventHandler>();
 
-            serviceCollection.AddSingleton<IPdfConversionRunner, ProcessPdfConversionRunner>();
+            serviceCollection.AddSingleton<IPdfConversionRunner>(_ =>
+                new ProcessPdfConversionRunner(Path.Combine(ModuleInfo.FullPhysicalPath, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll")));
             serviceCollection.AddOptions<HtmlToPdfOptions>()
                 .Configure<IConfiguration>((opts, config) =>
                 {
