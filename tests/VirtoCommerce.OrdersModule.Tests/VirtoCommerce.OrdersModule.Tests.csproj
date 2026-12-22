@@ -51,7 +51,7 @@
        see VirtoCommerce.OrdersModule.Web.csproj's PublishPdfWorker), plus HangingTestProcess as a stand-in for a
        process that never returns. -->
   <ItemGroup>
-    <_PdfWorkerSource Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj" />
+    <_PdfWorkerSource Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj;..\..\src\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs;..\..\src\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" />
     <_HangingTestProcessSource Include="..\HangingTestProcess\Program.cs;..\HangingTestProcess\HangingTestProcess.csproj" />
   </ItemGroup>
   <Target Name="PublishPdfWorkerForTests" AfterTargets="Build"

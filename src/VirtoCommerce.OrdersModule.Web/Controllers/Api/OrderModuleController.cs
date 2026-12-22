@@ -62,7 +62,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         INotificationSearchService notificationSearchService,
         ICustomerOrderTotalsCalculator totalsCalculator,
         IAuthorizationService authorizationService,
-        IPdfConversionRunner pdfConversionRunner,
+        // Lazy, not IPdfConversionRunner directly: the real implementation's DI factory reads
+        // IOptions<HtmlToPdfOptions>.Value (triggering its validation) to size its concurrency limiter, and a
+        // directly-injected dependency is constructed as part of this controller's own construction - a bad
+        // HtmlToPdf config value would then fail every action on this controller, not just the PDF ones. Lazy<T>
+        // defers that construction (and validation) until GeneratePdf actually dereferences .Value.
+        Lazy<IPdfConversionRunner> pdfConversionRunner,
         IConfiguration configuration,
         IOptions<HtmlToPdfOptions> htmlToPdfOptions,
         IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
@@ -787,7 +792,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 Proxy = proxy,
             };
 
-            return await pdfConversionRunner.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout, cancellationToken);
+            return await pdfConversionRunner.Value.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout, cancellationToken);
         }
 
         /// <summary>

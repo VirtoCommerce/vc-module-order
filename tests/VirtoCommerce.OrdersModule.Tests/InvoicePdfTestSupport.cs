@@ -123,7 +123,7 @@ internal static class InvoicePdfTestSupport
             Mock.Of<INotificationSearchService>(),
             Mock.Of<ICustomerOrderTotalsCalculator>(),
             Mock.Of<IAuthorizationService>(),
-            pdfConversionRunner,
+            new Lazy<IPdfConversionRunner>(() => pdfConversionRunner),
             Mock.Of<IConfiguration>(),
             Options.Create(htmlToPdfOptions ?? new HtmlToPdfOptions()),
             Options.Create(new OutputJsonSerializerSettings()),

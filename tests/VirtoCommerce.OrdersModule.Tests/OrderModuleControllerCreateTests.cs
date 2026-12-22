@@ -163,7 +163,7 @@ public class OrderModuleControllerCreateTests
             Mock.Of<INotificationSearchService>(),
             Mock.Of<ICustomerOrderTotalsCalculator>(),
             _authorization.Object,
-            Mock.Of<IPdfConversionRunner>(),
+            new Lazy<IPdfConversionRunner>(Mock.Of<IPdfConversionRunner>),
             Mock.Of<IConfiguration>(),
             Options.Create(new HtmlToPdfOptions()),
             Options.Create(new OutputJsonSerializerSettings()),

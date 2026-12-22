@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using VirtoCommerce.OrdersModule.Core.Model;
 
 namespace VirtoCommerce.OrdersModule.Web.Pdf;
@@ -18,11 +20,13 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 {
     private readonly string _workerDllPath;
     private readonly SemaphoreSlim _concurrencyLimiter;
+    private readonly ILogger _logger;
 
-    public ProcessPdfConversionRunner(string workerDllPath = null, int maxConcurrentConversions = 4)
+    public ProcessPdfConversionRunner(string workerDllPath = null, int maxConcurrentConversions = 4, ILogger<ProcessPdfConversionRunner> logger = null)
     {
         _workerDllPath = workerDllPath ?? Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
         _concurrencyLimiter = new SemaphoreSlim(maxConcurrentConversions, maxConcurrentConversions);
+        _logger = logger ?? NullLogger<ProcessPdfConversionRunner>.Instance;
     }
 
     public async Task<byte[]> ConvertAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout, CancellationToken cancellationToken = default)
@@ -92,7 +96,11 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             var stderr = await stderrTask;
             if (process.ExitCode != 0)
             {
-                throw new InvalidOperationException($"PDF generation failed (exit code {process.ExitCode}): {stderr}");
+                // The worker's stderr can carry a full .NET stack trace (internal paths, type names) - log it
+                // server-side instead of putting it in the exception message, which the platform's generic
+                // exception handling can return to the API client as-is outside Development.
+                _logger.LogError("PDF generation failed (exit code {ExitCode}): {Stderr}", process.ExitCode, stderr);
+                throw new InvalidOperationException("PDF generation failed. See server logs for details.");
             }
 
             return await File.ReadAllBytesAsync(outputFilePath, cancellationToken);

@@ -80,7 +80,7 @@ public class OrderModuleControllerSecurityTests
             notificationSearchService: null,
             totalsCalculator: null,
             authorizationService,
-            pdfConversionRunner: Mock.Of<IPdfConversionRunner>(),
+            pdfConversionRunner: new Lazy<IPdfConversionRunner>(Mock.Of<IPdfConversionRunner>),
             configuration: null,
             htmlToPdfOptions: Options.Create(new HtmlToPdfOptions()),
             outputJsonSerializerSettings: Options.Create(new OutputJsonSerializerSettings()),

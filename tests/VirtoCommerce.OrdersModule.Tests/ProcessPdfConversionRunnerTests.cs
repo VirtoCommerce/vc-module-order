@@ -67,15 +67,16 @@ public class ProcessPdfConversionRunnerTests
         var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
 
         // Act
-        var hangingConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        var fastConversion = runner.ConvertAsync(fastHtml, settings, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        var timeoutGuard = Task.Delay(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
-        var fastConversionCompletedFirst = await Task.WhenAny(fastConversion, timeoutGuard) == fastConversion;
+        var hangingConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        var fastConversion = await runner.ConvertAsync(fastHtml, settings, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        stopwatch.Stop();
 
         // Assert
-        fastConversionCompletedFirst.Should().BeTrue(
-            "a conversion stuck on a dead external resource must not hold up an unrelated, fast conversion");
-        (await fastConversion).Should().NotBeEmpty();
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5),
+            "a conversion stuck on a dead external resource must not hold up an unrelated, fast conversion - " +
+            "if it did, the fast conversion could only finish after the hanging one's own 10s timeout");
+        fastConversion.Should().NotBeEmpty();
         var hangingAct = () => hangingConversion;
         await hangingAct.Should().ThrowAsync<TimeoutException>(
             "the hanging conversion must still fail on its own timeout, even though it no longer blocks anyone else");
@@ -92,15 +93,18 @@ public class ProcessPdfConversionRunnerTests
         // keeps the hang: it accepts the connection and never responds, same as a direct request would.
         var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
         var firstConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        using var queuedCallCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 
         // Act
-        var queuedAct = () => runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(30), queuedCallCts.Token);
+        var stopwatch = Stopwatch.StartNew();
+        var queuedAct = () => runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(30), new CancellationToken(canceled: true));
 
         // Assert
         await queuedAct.Should().ThrowAsync<OperationCanceledException>(
             "a second conversion queued behind MaxConcurrentConversions=1 must respect its own cancellation instead " +
             "of waiting for the slot the hanging conversion is still holding");
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(500),
+            "an already-cancelled token must be honored by the semaphore wait itself, not only once a worker " +
+            "process has already been started for this call - starting a process takes far longer than this");
         var firstAct = () => firstConversion;
         await firstAct.Should().ThrowAsync<TimeoutException>(
             "the first conversion must still fail on its own timeout, unaffected by the second call's cancellation");

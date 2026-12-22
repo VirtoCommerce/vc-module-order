@@ -1,7 +1,7 @@
 using System;
-using System.Threading;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -130,8 +130,14 @@ namespace VirtoCommerce.OrdersModule.Web
             {
                 var workerDllPath = Path.Combine(ModuleInfo.FullPhysicalPath, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
                 var maxConcurrentConversions = provider.GetRequiredService<IOptions<HtmlToPdfOptions>>().Value.MaxConcurrentConversions;
-                return new ProcessPdfConversionRunner(workerDllPath, maxConcurrentConversions);
+                var logger = provider.GetRequiredService<ILogger<ProcessPdfConversionRunner>>();
+                return new ProcessPdfConversionRunner(workerDllPath, maxConcurrentConversions, logger);
             });
+            // Lazy<IPdfConversionRunner>, not the interface itself: OrderModuleController takes this lazily (see
+            // its constructor's own comment) specifically so the factory above - and the options validation it
+            // triggers by reading IOptions<HtmlToPdfOptions>.Value - only runs when GeneratePdf actually
+            // dereferences .Value, not merely because the controller itself was constructed.
+            serviceCollection.AddSingleton(provider => new Lazy<IPdfConversionRunner>(provider.GetRequiredService<IPdfConversionRunner>));
             serviceCollection.AddOptions<HtmlToPdfOptions>()
                 .Configure<IConfiguration>((opts, config) =>
                 {
