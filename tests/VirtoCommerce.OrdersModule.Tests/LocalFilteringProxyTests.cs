@@ -1,3 +1,4 @@
+using System;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -139,6 +140,52 @@ public class LocalFilteringProxyTests
         using var client = await listener.AcceptTcpClientAsync(cancellationToken);
         var stream = client.GetStream();
         await stream.WriteAsync(SecretImagePngBytes, cancellationToken);
+    }
+
+    [Fact]
+    public async Task Connect_WhenRendererHalfClosesAfterSendingItsRequest_StillRelaysTheFullResponse()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var firstChunk = Encoding.ASCII.GetBytes("first-chunk-");
+        var secondChunk = Encoding.ASCII.GetBytes("second-chunk");
+        var upstreamTask = ServeTwoChunksWithDelayAsync(upstreamListener, firstChunk, secondChunk, cancellationToken);
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyAddress = $"socks5://127.0.0.1:{((IPEndPoint)proxyListener.LocalEndpoint).Port}";
+        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
+
+        // Act
+        var (connectReply, client) = await ConnectAndSendSocks5RequestAsync(proxyAddress, $"127.0.0.1:{upstreamPort}", cancellationToken);
+        using (client)
+        {
+            var stream = client.GetStream();
+            await stream.WriteAsync("request"u8.ToArray(), cancellationToken);
+            client.Client.Shutdown(SocketShutdown.Send);
+
+            var received = new byte[firstChunk.Length + secondChunk.Length];
+            await stream.ReadExactlyAsync(received, cancellationToken);
+
+            // Assert
+            connectReply.Should().Be(Socks5Protocol.ReplySucceeded, "an allowed CONNECT target must be tunnelled, not denied");
+            Encoding.ASCII.GetString(received).Should().Be("first-chunk-second-chunk",
+                "a half-close on the renderer's write side must not cut the still-in-progress response short");
+        }
+
+        await acceptTask;
+        await upstreamTask;
+    }
+
+    private static async Task ServeTwoChunksWithDelayAsync(TcpListener listener, byte[] firstChunk, byte[] secondChunk, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        var stream = client.GetStream();
+        await stream.WriteAsync(firstChunk, cancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+        await stream.WriteAsync(secondChunk, cancellationToken);
     }
 
     [Fact]

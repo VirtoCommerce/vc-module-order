@@ -38,6 +38,12 @@ internal static partial class LocalFilteringProxy
     [LoggerMessage(Level = LogLevel.Information, Message = "Could not reach invoice PDF renderer target {Target}")]
     private static partial void LogHostUnreachable(ILogger logger, Exception exception, Socks5Request target);
 
+    // Debug, not Information: an ordinary connection teardown (either side closing normally) raises the same
+    // exception types as a genuinely broken relay, so this fires on every request and is meant for diagnosing
+    // a specific failure (e.g. "why did this one image never make it into the PDF"), not for routine review.
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Invoice PDF renderer relay {Direction} for {Target} ended")]
+    private static partial void LogRelayEnded(ILogger logger, Exception exception, string direction, Socks5Request target);
+
     /// <summary>
     /// <paramref name="isBlockedAddress"/> defaults to the real <see cref="IsBlockedAddress"/> denylist, and
     /// <paramref name="isAllowedPort"/> to the real http/https-only allowlist; a test can pass its own predicates
@@ -68,7 +74,7 @@ internal static partial class LocalFilteringProxy
                 }
 
                 await ReplyAsync(clientStream, Socks5Protocol.ReplySucceeded);
-                await RelayBothDirectionsAsync(clientStream, upstreamClient.GetStream());
+                await RelayBothDirectionsAsync(clientStream, upstreamClient.GetStream(), request);
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
             {
@@ -165,23 +171,26 @@ internal static partial class LocalFilteringProxy
         await Socks5Protocol.WriteReplyAsync(clientStream, reply, replyCts.Token);
     }
 
-    private static async Task RelayBothDirectionsAsync(NetworkStream clientStream, NetworkStream upstreamStream)
+    // Waits for BOTH directions to end on their own - a one-sided half-close (the renderer finishing its
+    // request and shutting down its write side while it still waits to read the response) is a normal, common
+    // TCP pattern, not "the exchange is over": ending the still-active direction as soon as the other one's
+    // read hits EOF cut the response short mid-transfer (observed as a resource silently missing from the
+    // rendered PDF, with nothing logged, since nothing had actually failed). Each direction is still bounded
+    // by its own idle (RelayTimeout, reset on every successful transfer on either side, since both share the
+    // same token source) and absolute (MaxRelayDuration) timeout, so a genuinely one-sided-forever connection
+    // still ends on its own.
+    private static async Task RelayBothDirectionsAsync(NetworkStream clientStream, NetworkStream upstreamStream, Socks5Request request)
     {
         using var absoluteTimeout = new CancellationTokenSource(MaxRelayDuration);
         using var relayTimeout = CancellationTokenSource.CreateLinkedTokenSource(absoluteTimeout.Token);
         relayTimeout.CancelAfter(RelayTimeout);
 
-        Task[] relayTasks =
-        [
-            RelayAsync(clientStream, upstreamStream, relayTimeout),
-            RelayAsync(upstreamStream, clientStream, relayTimeout),
-        ];
-        await Task.WhenAny(relayTasks);
-        await relayTimeout.CancelAsync();
-        await Task.WhenAll(relayTasks);
+        await Task.WhenAll(
+            RelayAsync(clientStream, upstreamStream, relayTimeout, "renderer->target", request),
+            RelayAsync(upstreamStream, clientStream, relayTimeout, "target->renderer", request));
     }
 
-    private static async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationTokenSource relayTimeout)
+    private static async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationTokenSource relayTimeout, string direction, Socks5Request request)
     {
         var buffer = new byte[81920];
         try
@@ -195,7 +204,10 @@ internal static partial class LocalFilteringProxy
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
         {
-            // The other direction's relay (or the idle/absolute timeout) already ended the connection.
+            // The other direction ending this same way is routine (its own EOF, or the idle/absolute timeout);
+            // logged at Debug so an unexpected early end is still traceable without this being noise on every
+            // ordinary request.
+            LogRelayEnded(_logger, ex, direction, request);
         }
     }
 
