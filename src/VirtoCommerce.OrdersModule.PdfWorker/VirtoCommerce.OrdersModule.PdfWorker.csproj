@@ -16,7 +16,10 @@
     <SonarQubeTestProject>false</SonarQubeTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" />
+    <!-- ExcludeAssets="native" stops the default publish from also copying the package's own runtimes/<rid>/native
+         folder (every RID it ships, 32-bit included) on top of the flat copy below, which doubled the published
+         size for nothing - GeneratePathProperty's $(PkgDinkToPdfCopy) still resolves to the package cache regardless. -->
+    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" ExcludeAssets="native" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />

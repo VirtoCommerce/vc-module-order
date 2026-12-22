@@ -102,6 +102,22 @@ public class ProcessPdfConversionRunnerTests
             "the first conversion must still fail on its own timeout, unaffected by the second call's cancellation");
     }
 
+    [Fact]
+    public void TryResolveDotNetExecutableFromRuntimeDirectory_ReturnsAnExecutableThatExistsOnDisk()
+    {
+        // Act
+        var candidatePath = ProcessPdfConversionRunner.TryResolveDotNetExecutableFromRuntimeDirectory();
+
+        // Assert: proves the runtime-directory derivation itself is correct on this machine's real install
+        // layout - the scenario this exists for (no dotnet on PATH, host process isn't dotnet.exe) can't be
+        // simulated here without mutating process-wide state shared with every other concurrently-running test.
+        candidatePath.Should().NotBeNull(
+            "the current test process's own .NET install must resolve to a real dotnet executable next to " +
+            "its shared-runtime folder, or ProcessPdfConversionRunner would fall back to a bare \"dotnet\" that " +
+            "depends on PATH under IIS in-process hosting");
+        File.Exists(candidatePath).Should().BeTrue($"the resolved path {candidatePath} must point at a file that actually exists");
+    }
+
     private static Process StartHangingProcess()
     {
         var process = new Process

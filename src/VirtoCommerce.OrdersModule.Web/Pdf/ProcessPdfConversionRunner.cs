@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -116,14 +117,32 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
     }
 
-    private static string ResolveDotNetExecutable()
+    internal static string ResolveDotNetExecutable()
     {
         var currentProcessPath = Environment.ProcessPath;
         var currentProcessName = string.IsNullOrEmpty(currentProcessPath) ? null : Path.GetFileNameWithoutExtension(currentProcessPath);
 
-        return string.Equals(currentProcessName, "dotnet", StringComparison.OrdinalIgnoreCase)
-            ? currentProcessPath
-            : "dotnet";
+        if (string.Equals(currentProcessName, "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            return currentProcessPath;
+        }
+
+        // Under IIS in-process hosting (or any other host that isn't itself dotnet.exe), the host process has
+        // no dotnet executable of its own, and PATH may not have one either - derive it from the shared
+        // runtime's own install layout instead of depending on PATH.
+        return TryResolveDotNetExecutableFromRuntimeDirectory() ?? "dotnet";
+    }
+
+    // ".../shared/Microsoft.NETCore.App/<version>" -> "<install>/dotnet[.exe]" - split out so a test can verify
+    // the derivation itself without depending on (or mutating) the current process's own identity or PATH.
+    internal static string TryResolveDotNetExecutableFromRuntimeDirectory()
+    {
+        var runtimeDirectory = RuntimeEnvironment.GetRuntimeDirectory();
+        var installRoot = Path.GetFullPath(Path.Combine(runtimeDirectory, "..", "..", ".."));
+        var dotnetExecutableName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var candidatePath = Path.Combine(installRoot, dotnetExecutableName);
+
+        return File.Exists(candidatePath) ? candidatePath : null;
     }
 
     private static async Task ObserveAsync(Task task)
