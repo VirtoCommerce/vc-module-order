@@ -44,7 +44,14 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 
     private async Task<byte[]> ConvertCoreAsync(string htmlContent, PdfConversionSettings settings, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var workDir = Directory.CreateTempSubdirectory("vc-invoice-pdf-");
+        // Besides the one Module.PostInitialize runs at startup: a leftover from a crash is still too "fresh"
+        // to remove at the very next restart (it may still be legitimately in flight), and a platform can stay
+        // up for a long time between restarts. Running this same age-gated cleanup here too means a leftover
+        // that has since aged past the threshold gets caught on the next conversion request, not only whenever
+        // the platform next happens to restart.
+        CleanUpStaleScopedTempDirectories(_logger);
+
+        var workDir = Directory.CreateTempSubdirectory(ScopedTempDirectoryPrefix);
 
         try
         {
@@ -210,6 +217,58 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best-effort cleanup; a lingering temp dir is not worth failing the request over.
+        }
+    }
+
+    internal const string ScopedTempDirectoryPrefix = "vc-invoice-pdf-";
+
+    // Module's own HtmlToPdfOptions validation caps ConversionTimeout at 24 hours, so no legitimately-still-
+    // running conversion - on this process or another instance/process sharing the same temp folder - can be
+    // older than that worst case plus a safety margin. Each conversion also keeps touching its own directory
+    // for as long as it is genuinely active (its worker's TMP/TEMP/TMPDIR point at it, so wkhtmltopdf's own
+    // temp files land there throughout the conversion), so only a directory whose last write is this old can
+    // safely be assumed abandoned.
+    private static readonly TimeSpan StaleScopedTempDirectoryAge = TimeSpan.FromHours(25);
+
+    /// <summary>
+    /// Removes every <see cref="ScopedTempDirectoryPrefix"/> directory under <paramref name="tempRoot"/> (the
+    /// real system temp folder by default) that is older than <paramref name="staleAfter"/> - called both from
+    /// <c>Module.PostInitialize</c> at startup and from <see cref="ConvertCoreAsync"/> before each conversion,
+    /// so a leftover from a crash is caught promptly however the platform happens to come back up. Internal and
+    /// parameterized so a test can exercise it against an isolated directory with a short threshold instead of
+    /// the real system temp folder and a real multi-hour wait.
+    /// </summary>
+    internal static void CleanUpStaleScopedTempDirectories(ILogger logger, string tempRoot = null, TimeSpan? staleAfter = null)
+    {
+        var root = tempRoot ?? Path.GetTempPath();
+        var threshold = staleAfter ?? StaleScopedTempDirectoryAge;
+
+        string[] candidateDirectories;
+        try
+        {
+            candidateDirectories = Directory.GetDirectories(root, $"{ScopedTempDirectoryPrefix}*");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", root);
+            return;
+        }
+
+        foreach (var directory in candidateDirectories)
+        {
+            try
+            {
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(directory) < threshold)
+                {
+                    continue;
+                }
+
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Failed to remove stale invoice PDF work directory {Directory}.", directory);
+            }
         }
     }
 }

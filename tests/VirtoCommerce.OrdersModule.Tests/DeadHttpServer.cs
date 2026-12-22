@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -15,6 +16,8 @@ internal sealed class DeadHttpServer : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptLoop;
     private readonly ConcurrentBag<TcpClient> _acceptedClients = new();
+    private readonly ConcurrentBag<Task> _drainLoops = new();
+    private int _closedConnectionCount;
 
     private DeadHttpServer(TcpListener listener)
     {
@@ -35,41 +38,53 @@ internal sealed class DeadHttpServer : IAsyncDisposable
     // directory was created - that happens synchronously before the caller even starts its worker process.
     public bool HasAnyAcceptedConnection => !_acceptedClients.IsEmpty;
 
-    // Proof an accepted connection was genuinely torn down (its OS process killed, not merely asked to stop) -
-    // this server never writes anything back, so a readable socket reporting zero bytes available means the
-    // peer sent a FIN/RST, not real data.
-    public bool IsAnyAcceptedConnectionClosed()
-    {
-        foreach (var client in _acceptedClients)
-        {
-            try
-            {
-                if (client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0)
-                {
-                    return true;
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    // Proof an accepted connection was genuinely torn down (its OS process killed, not merely asked to stop).
+    // This server never responds, so a naive readability check (Poll + Available == 0) never reports "closed"
+    // once the renderer has sent its own request bytes - those sit unread in the socket's receive buffer
+    // forever, keeping the socket "readable" with Available > 0 even after the peer has actually closed its
+    // side. DrainLoopAsync continuously reads and discards instead, so a 0-byte read (graceful close) or a
+    // read exception (reset) - the only two ways draining can end - is what counts as closed here.
+    public bool IsAnyAcceptedConnectionClosed => Volatile.Read(ref _closedConnectionCount) > 0;
 
     private async Task AcceptLoopAsync(CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
+            TcpClient client;
             try
             {
-                _acceptedClients.Add(await _listener.AcceptTcpClientAsync(token));
+                client = await _listener.AcceptTcpClientAsync(token);
             }
             catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException)
             {
                 return;
             }
+
+            _acceptedClients.Add(client);
+            _drainLoops.Add(DrainLoopAsync(client, token));
+        }
+    }
+
+    private async Task DrainLoopAsync(TcpClient client, CancellationToken token)
+    {
+        try
+        {
+            var stream = client.GetStream();
+            var buffer = new byte[4096];
+            while (await stream.ReadAsync(buffer, token) > 0)
+            {
+                // Discarded - this server deliberately never responds; draining only exists so a later close
+                // can actually be observed instead of being masked by these unread bytes.
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
+            // A reset (or the listener shutting down) ends draining the same as a graceful close - either way,
+            // nothing more will ever be read from this connection.
+        }
+        finally
+        {
+            Interlocked.Increment(ref _closedConnectionCount);
         }
     }
 
@@ -83,6 +98,17 @@ internal sealed class DeadHttpServer : IAsyncDisposable
         }
         catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException)
         {
+        }
+
+        foreach (var drainLoop in _drainLoops)
+        {
+            try
+            {
+                await drainLoop;
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+            {
+            }
         }
 
         while (_acceptedClients.TryTake(out var client))

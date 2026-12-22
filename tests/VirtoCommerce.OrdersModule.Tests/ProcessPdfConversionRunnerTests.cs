@@ -228,15 +228,51 @@ public class ProcessPdfConversionRunnerTests
         // Act
         await WaitUntilAsync(() => deadServer.HasAnyAcceptedConnection, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         liveCts.Cancel();
-        var act = () => conversion;
-        await act.Should().ThrowAsync<OperationCanceledException>(
-            "cancelling a conversion whose own worker process has already started must still stop it, not just refuse to start a new one");
 
-        // Assert: the worker process's connection to the dead server must actually drop - proof the OS process
-        // (and every handle it held, its open socket included) was genuinely torn down, not merely that
+        // Assert: must resolve promptly - well under the conversion's own 30-second timeout - or a worker that
+        // simply ignores cancellation/killing would still eventually "pass" once that unrelated timeout fires
+        // on its own, proving nothing about cancellation actually working.
+        var act = async () => await conversion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<OperationCanceledException>(
+            "cancelling a conversion whose own worker process has already started must stop it promptly, not " +
+            "just eventually via its own unrelated timeout");
+
+        // The worker process's connection to the dead server must actually drop - proof the OS process (and
+        // every handle it held, its open socket included) was genuinely torn down, not merely that
         // ConvertAsync's own semaphore slot was released, which Process.Kill() makes happen almost immediately
         // regardless of whether the kill itself actually succeeds in stopping anything.
-        await WaitUntilAsync(() => deadServer.IsAnyAcceptedConnectionClosed(), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => deadServer.IsAnyAcceptedConnectionClosed, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public void CleanUpStaleScopedTempDirectories_RemovesOnlyDirectoriesOlderThanTheStaleThreshold()
+    {
+        // Arrange: an isolated root, never the real system temp folder - this runs concurrently with other
+        // tests that create and rely on their own real "vc-invoice-pdf-*" directories directly under the
+        // system temp folder, and this method deletes what it finds. Its own name must not itself start with
+        // "vc-invoice-pdf-" (unlike its contents, below), or a concurrently-running concurrency-limit test that
+        // counts "vc-invoice-pdf-*" directories under the real system temp folder would see it too.
+        var isolatedRoot = Directory.CreateTempSubdirectory("vc-cleanup-isolation-test-");
+        try
+        {
+            var staleDirectory = Directory.CreateDirectory(Path.Combine(isolatedRoot.FullName, "vc-invoice-pdf-stale"));
+            var freshDirectory = Directory.CreateDirectory(Path.Combine(isolatedRoot.FullName, "vc-invoice-pdf-fresh"));
+            Directory.SetLastWriteTimeUtc(staleDirectory.FullName, DateTime.UtcNow - TimeSpan.FromMinutes(10));
+
+            // Act
+            ProcessPdfConversionRunner.CleanUpStaleScopedTempDirectories(new LogSpy(), isolatedRoot.FullName, TimeSpan.FromMinutes(5));
+
+            // Assert
+            Directory.Exists(staleDirectory.FullName).Should().BeFalse(
+                "a directory old enough that no legitimately-still-running conversion could own it must be removed");
+            Directory.Exists(freshDirectory.FullName).Should().BeTrue(
+                "a directory younger than the staleness threshold may still belong to a conversion genuinely in " +
+                "flight on this or another process sharing the same temp folder, and must not be removed");
+        }
+        finally
+        {
+            Directory.Delete(isolatedRoot.FullName, recursive: true);
+        }
     }
 
     [Fact]
