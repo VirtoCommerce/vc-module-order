@@ -161,7 +161,8 @@ internal static partial class LocalFilteringProxy
 
     // Ordinary external resources (images, stylesheets, fonts) only ever need http/https; any other port
     // narrows the proxy's reach to exactly that, rather than any port on an otherwise-allowed public address.
-    private static bool IsAllowedPort(int port) => port is HttpPort or HttpsPort;
+    // Internal (not private), like IsBlockedAddress below, so a test can exercise the predicate directly.
+    internal static bool IsAllowedPort(int port) => port is HttpPort or HttpsPort;
 
     private static async Task<IPAddress> ResolveAllowedAddressAsync(Socks5Request request, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
     {

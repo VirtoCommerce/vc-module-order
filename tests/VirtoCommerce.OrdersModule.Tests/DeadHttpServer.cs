@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -13,6 +14,7 @@ internal sealed class DeadHttpServer : IAsyncDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptLoop;
+    private readonly ConcurrentBag<TcpClient> _acceptedClients = new();
 
     private DeadHttpServer(TcpListener listener)
     {
@@ -35,7 +37,7 @@ internal sealed class DeadHttpServer : IAsyncDisposable
         {
             try
             {
-                _ = await _listener.AcceptTcpClientAsync(token);
+                _acceptedClients.Add(await _listener.AcceptTcpClientAsync(token));
             }
             catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException)
             {
@@ -54,6 +56,11 @@ internal sealed class DeadHttpServer : IAsyncDisposable
         }
         catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException)
         {
+        }
+
+        while (_acceptedClients.TryTake(out var client))
+        {
+            client.Dispose();
         }
     }
 }

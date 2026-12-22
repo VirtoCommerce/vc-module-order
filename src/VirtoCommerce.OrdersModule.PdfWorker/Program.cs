@@ -59,7 +59,7 @@ internal static class Program
 
             // wkhtmltopdf can return a 0-byte result (an internal rendering failure it doesn't surface as an
             // exception) and still exit 0 - treat that as a failure instead of writing an empty "invoice".
-            if (pdfBytes == null || pdfBytes.Length == 0)
+            if (IsEmptyResult(pdfBytes))
             {
                 Console.Error.WriteLine("PDF conversion produced an empty result.");
                 return 1;
@@ -74,4 +74,6 @@ internal static class Program
             return 1;
         }
     }
+
+    internal static bool IsEmptyResult(byte[] pdfBytes) => pdfBytes == null || pdfBytes.Length == 0;
 }

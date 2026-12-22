@@ -16,6 +16,11 @@
     <SonarQubeTestProject>false</SonarQubeTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Lets a test call Program's own empty-result check directly - the real wkhtmltopdf binary can't be
+         driven into returning an empty result on demand, so that check needs to be unit-testable in isolation. -->
+    <InternalsVisibleTo Include="VirtoCommerce.OrdersModule.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- ExcludeAssets="native" stops the default publish from also copying the package's own runtimes/<rid>/native
          folder (every RID it ships, 32-bit included) on top of the flat copy below, which doubled the published
          size for nothing - GeneratePathProperty's $(PkgDinkToPdfCopy) still resolves to the package cache regardless. -->

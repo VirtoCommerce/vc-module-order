@@ -35,6 +35,21 @@ public class LocalFilteringProxyTests
     }
 
     [Fact]
+    public async Task Connect_ToDomainNameResolvingOnlyToBlockedAddresses_IsDeniedWithConnectionNotAllowed()
+    {
+        // Arrange: "localhost" resolves to loopback addresses only, so this proves the denylist is applied to
+        // the *resolved* address for a domain-name target too, not just when the target is already a literal IP.
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        // Act: port 443, so the denial can only come from the address check below, not the port allowlist
+        var reply = await SendSocks5ConnectRequestAsync(LocalFilteringProxy.Address, "localhost:443", cancellationToken);
+
+        // Assert
+        reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
+            "a domain name that resolves only to blocked addresses must be denied the same as a literal blocked IP");
+    }
+
+    [Fact]
     public async Task Connect_ToUnspecifiedIPv6Target_IsDeniedWithConnectionNotAllowed()
     {
         // Arrange
@@ -80,6 +95,50 @@ public class LocalFilteringProxyTests
         }
 
         await acceptTask;
+    }
+
+    [Fact]
+    public async Task Connect_ToAllowedTarget_TunnelsARealImagesBytesIntact()
+    {
+        // Arrange: mirrors Connect_ToAllowedTarget_TunnelsBytesAndRelaysResponse above, but specifically proves
+        // a real image's bytes survive the tunnel byte-for-byte - the concrete "an invoice template's external
+        // image loads through the proxy when the target is allowed" scenario, exercised at the proxy layer:
+        // driving this through the real wkhtmltopdf renderer would need a genuinely public upstream address,
+        // since loopback (the only address reachable from this sandbox) is always denied regardless of settings.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var upstreamTask = ServeImageOnceAsync(upstreamListener, cancellationToken);
+        using var proxyListener = new TcpListener(IPAddress.Loopback, 0);
+        proxyListener.Start();
+        var proxyAddress = $"socks5://127.0.0.1:{((IPEndPoint)proxyListener.LocalEndpoint).Port}";
+        var acceptTask = AcceptOnceAllowingAnyTargetAsync(proxyListener, cancellationToken);
+
+        // Act
+        var (connectReply, client) = await ConnectAndSendSocks5RequestAsync(proxyAddress, $"127.0.0.1:{upstreamPort}", cancellationToken);
+        using (client)
+        {
+            var stream = client.GetStream();
+            var received = new byte[SecretImagePngBytes.Length];
+            await stream.ReadExactlyAsync(received, cancellationToken);
+
+            // Assert
+            connectReply.Should().Be(Socks5Protocol.ReplySucceeded, "an allowed CONNECT target must be tunnelled, not denied");
+            received.Should().Equal(SecretImagePngBytes,
+                "a real image's bytes must reach the client unmodified through the tunnel - proving the proxy " +
+                "carries real binary resources, not just text, once a target is allowed");
+        }
+
+        await acceptTask;
+        await upstreamTask;
+    }
+
+    private static async Task ServeImageOnceAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        var stream = client.GetStream();
+        await stream.WriteAsync(SecretImagePngBytes, cancellationToken);
     }
 
     [Fact]
@@ -207,5 +266,21 @@ public class LocalFilteringProxyTests
 
         // Assert
         result.Should().BeFalse($"{address} is a normal publicly-routable address a legitimate invoice template may reference");
+    }
+
+    [Theory]
+    [InlineData(80, true)]
+    [InlineData(443, true)]
+    [InlineData(8080, false)]
+    [InlineData(22, false)]
+    [InlineData(0, false)]
+    [InlineData(65535, false)]
+    public void IsAllowedPort_ForGivenPort_ReturnsExpected(int port, bool expected)
+    {
+        // Act
+        var result = LocalFilteringProxy.IsAllowedPort(port);
+
+        // Assert
+        result.Should().Be(expected, $"only http (80) and https (443) are ordinary external-resource ports - port {port} must be {(expected ? "allowed" : "denied")}");
     }
 }

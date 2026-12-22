@@ -147,10 +147,13 @@ namespace VirtoCommerce.OrdersModule.Web
                 // A config binder reads a bare number like "60" as 60 days, not 60 seconds - the kind of typo
                 // this value can't otherwise reject, since it is still "positive". An upper bound well below
                 // CancellationTokenSource's own ~49.7-day ceiling (its constructor throws past that, since it
-                // stores the delay as milliseconds in a uint) means a mistyped value fails fast at startup
-                // instead of only surfacing the first time a conversion actually runs - by which point its
-                // worker process has already been started (see ProcessPdfConversionRunner.ConvertCoreAsync's
-                // catch-all kill for why that matters).
+                // stores the delay as milliseconds in a uint) turns a mistyped value into a clear validation
+                // error instead of ArgumentOutOfRangeException from deep inside a conversion. This still isn't
+                // caught at application startup - IPdfConversionRunner is resolved lazily (see
+                // OrderModuleController's own Lazy<IPdfConversionRunner> constructor parameter), so the error
+                // surfaces only on the first invoice request, not before - by which point its worker process has
+                // already been started (see ProcessPdfConversionRunner.ConvertCoreAsync's catch-all kill for why
+                // that matters).
                 .Validate(opts => opts.ConversionTimeout < TimeSpan.FromHours(24), "HtmlToPdf:ConversionTimeout must be less than 24 hours.")
                 .Validate(opts => opts.MaxConcurrentConversions > 0, "HtmlToPdf:MaxConcurrentConversions must be a positive number.");
 
@@ -194,6 +197,14 @@ namespace VirtoCommerce.OrdersModule.Web
             var loggerFactory = appBuilder.ApplicationServices.GetRequiredService<ILoggerFactory>();
             LocalDenyProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalDenyProxy).FullName));
             LocalFilteringProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalFilteringProxy).FullName));
+
+            // A conversion's own scoped work directory is deleted once ConvertCoreAsync finishes - but only by
+            // that same platform process. If the platform crashes or is killed outright while a conversion is in
+            // flight, its still-running worker process finishes the conversion on its own and exits normally,
+            // leaving the invoice's HTML and rendered PDF behind in the shared system temp folder indefinitely,
+            // with nothing left to ever clean it up. Nothing should still be in flight this early at startup, so
+            // any such directory found here is necessarily a leftover from a prior crash - safe to remove outright.
+            CleanUpStaleScopedTempDirectories(loggerFactory.CreateLogger(typeof(Module).FullName));
 
             var dynamicPropertyRegistrar = appBuilder.ApplicationServices.GetRequiredService<IDynamicPropertyRegistrar>();
             dynamicPropertyRegistrar.RegisterType<CustomerOrder>();
@@ -279,6 +290,35 @@ namespace VirtoCommerce.OrdersModule.Web
 
         public void Uninstall()
         {
+        }
+
+        // Matches the prefix ProcessPdfConversionRunner.ConvertCoreAsync passes to Directory.CreateTempSubdirectory.
+        private const string ScopedTempDirectoryPrefix = "vc-invoice-pdf-";
+
+        private static void CleanUpStaleScopedTempDirectories(ILogger logger)
+        {
+            string[] staleDirectories;
+            try
+            {
+                staleDirectories = Directory.GetDirectories(Path.GetTempPath(), $"{ScopedTempDirectoryPrefix}*");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", Path.GetTempPath());
+                return;
+            }
+
+            foreach (var directory in staleDirectories)
+            {
+                try
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(ex, "Failed to remove stale invoice PDF work directory {Directory}.", directory);
+                }
+            }
         }
 
         public async Task ExportAsync(Stream outStream, ExportImportOptions options, Action<ExportImportProgressInfo> progressCallback, CancellationToken cancellationToken)

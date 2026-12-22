@@ -1,12 +1,16 @@
+extern alias PdfWorkerAssembly;
+
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Web.Pdf;
 using Xunit;
+using PdfWorkerProgram = PdfWorkerAssembly::VirtoCommerce.OrdersModule.PdfWorker.Program;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
@@ -14,6 +18,7 @@ namespace VirtoCommerce.OrdersModule.Tests;
 public class ProcessPdfConversionRunnerTests
 {
     private static readonly string HangingProcessDllPath = Path.Combine(AppContext.BaseDirectory, "HangingTestProcess", "HangingTestProcess.dll");
+    private static readonly string PdfWorkerDllPath = Path.Combine(AppContext.BaseDirectory, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
 
     [Fact]
     public async Task WaitForExitOrKillAsync_WhenProcessNeverReturns_KillsAndReportsTimeout()
@@ -126,6 +131,114 @@ public class ProcessPdfConversionRunnerTests
         var firstAct = () => firstConversion;
         await firstAct.Should().ThrowAsync<TimeoutException>(
             "the first conversion must still run to its own timeout, unaffected by the queued call's cancellation");
+    }
+
+    [Fact]
+    public async Task Worker_WhenRequestHasNoProxy_RefusesToConvert()
+    {
+        // Arrange: the caller (ProcessPdfConversionRunner) always sets Proxy to one of the two local proxies -
+        // this drives the published worker directly, bypassing that caller, to prove the worker itself - its
+        // own last line of defense - refuses a request that somehow reaches it without one, rather than
+        // silently rendering with direct network access.
+        var workDir = Directory.CreateTempSubdirectory("vc-invoice-pdf-test-");
+        try
+        {
+            var htmlFilePath = Path.Combine(workDir.FullName, "input.html");
+            var outputFilePath = Path.Combine(workDir.FullName, "output.pdf");
+            var requestFilePath = Path.Combine(workDir.FullName, "request.json");
+            await File.WriteAllTextAsync(htmlFilePath, "<html><body>test</body></html>", TestContext.Current.CancellationToken);
+            var request = new PdfConversionRequest
+            {
+                HtmlFilePath = htmlFilePath,
+                OutputFilePath = outputFilePath,
+                Settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = null },
+            };
+            await File.WriteAllTextAsync(requestFilePath, JsonSerializer.Serialize(request), TestContext.Current.CancellationToken);
+
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ProcessPdfConversionRunner.ResolveDotNetExecutable(),
+                    ArgumentList = { PdfWorkerDllPath, requestFilePath },
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                },
+            };
+
+            // Act
+            process.Start();
+            var stderr = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+            // Assert
+            process.ExitCode.Should().Be(1, "the worker must refuse rather than render with no proxy set");
+            stderr.Should().Contain("Refusing to convert: no Proxy was set on the request.",
+                "the refusal must be reported, or an operator sees a missing invoice with no trace of why");
+            File.Exists(outputFilePath).Should().BeFalse("no output must ever be written for a refused conversion");
+        }
+        finally
+        {
+            Directory.Delete(workDir.FullName, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(new byte[0])]
+    public void IsEmptyResult_ForNullOrEmptyBytes_ReturnsTrue(byte[] pdfBytes)
+    {
+        // Act
+        var result = PdfWorkerProgram.IsEmptyResult(pdfBytes);
+
+        // Assert: the real wkhtmltopdf binary can't be driven into actually producing this result on demand
+        // (tried degenerate settings - 0x0 viewport, negative DPI/font size - it still rendered something every
+        // time), so the check itself is exercised directly instead.
+        result.Should().BeTrue("a null or 0-byte conversion result is an internal rendering failure wkhtmltopdf " +
+            "doesn't surface as an exception, and must be treated as a failure, not written out as an empty invoice");
+    }
+
+    [Fact]
+    public void IsEmptyResult_ForNonEmptyBytes_ReturnsFalse()
+    {
+        // Act
+        var result = PdfWorkerProgram.IsEmptyResult(new byte[] { 1 });
+
+        // Assert
+        result.Should().BeFalse("a conversion that actually produced bytes must not be treated as a failure");
+    }
+
+    [Fact]
+    public async Task ConvertAsync_WhenCancelledWhileItsOwnWorkerProcessIsAlreadyRunning_StopsPromptlyAndFreesItsConcurrencySlot()
+    {
+        // Arrange: MaxConcurrentConversions=1, so a second call only completes quickly once the cancelled
+        // call's slot is actually freed - proving its worker process was genuinely killed, not merely
+        // abandoned while still holding the slot. Distinct from the already-covered "queued behind the
+        // semaphore" cancellation case: this one cancels only once the worker process has actually started.
+        await using var deadServer = DeadHttpServer.Start();
+        var runner = new ProcessPdfConversionRunner(maxConcurrentConversions: 1);
+        var hangingHtml = $"<html><body><img src=\"http://127.0.0.1:{deadServer.Port}/\"></body></html>";
+        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
+        using var liveCts = new CancellationTokenSource();
+        var conversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(30), liveCts.Token);
+
+        // Act: wait until the call's own scoped work directory appears - proof its worker process has actually
+        // started, not merely queued behind the semaphore - then cancel it mid-flight.
+        await WaitUntilAsync(() => CountScopedTempDirectories() > 0, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        liveCts.Cancel();
+        var act = () => conversion;
+        await act.Should().ThrowAsync<OperationCanceledException>(
+            "cancelling a conversion whose own worker process has already started must still stop it, not just refuse to start a new one");
+
+        // Assert
+        var stopwatch = Stopwatch.StartNew();
+        var nextConversion = await runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        stopwatch.Stop();
+        nextConversion.Should().NotBeEmpty();
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5),
+            "with only one concurrency slot, a fresh conversion can only proceed once the cancelled call's slot " +
+            "is actually released - proving its worker process was genuinely killed, not merely abandoned");
     }
 
     [Fact]

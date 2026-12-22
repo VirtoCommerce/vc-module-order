@@ -32,6 +32,13 @@
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Data\VirtoCommerce.OrdersModule.Data.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Web\VirtoCommerce.OrdersModule.Web.csproj" />
+    <!-- Compile-only reference, so a test can call PdfWorker's own Program.IsEmptyResult directly (see
+         InternalsVisibleTo in that project) - the real worker is still launched as a separate published
+         process everywhere else, via PublishPdfWorkerForTests below, exactly as in production. Aliased: PdfWorker
+         compiles its own copy of PdfConversionRequest/PdfConversionSettings (see its own csproj comment on why
+         it doesn't reference Core), which would otherwise collide with Core's own types this project already
+         references under their shared, unaliased name. -->
+    <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj" Aliases="PdfWorkerAssembly" />
   </ItemGroup>
 
   <!--
