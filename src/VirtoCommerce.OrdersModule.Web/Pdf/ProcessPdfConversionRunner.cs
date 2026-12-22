@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -230,6 +231,11 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
     // safely be assumed abandoned.
     private static readonly TimeSpan StaleScopedTempDirectoryAge = TimeSpan.FromHours(25);
 
+    // This now runs before every conversion, not just once at startup - a directory this can never remove (e.g.
+    // owned by a different OS user) would otherwise log the same warning on every single invoice indefinitely.
+    // Logging it once per path is enough to surface the problem without spamming the log.
+    private static readonly ConcurrentDictionary<string, byte> AlreadyWarnedAboutPaths = new();
+
     /// <summary>
     /// Removes every <see cref="ScopedTempDirectoryPrefix"/> directory under <paramref name="tempRoot"/> (the
     /// real system temp folder by default) that is older than <paramref name="staleAfter"/> - called both from
@@ -250,7 +256,10 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", root);
+            if (AlreadyWarnedAboutPaths.TryAdd(root, 0))
+            {
+                logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", root);
+            }
             return;
         }
 
@@ -267,7 +276,10 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                logger.LogWarning(ex, "Failed to remove stale invoice PDF work directory {Directory}.", directory);
+                if (AlreadyWarnedAboutPaths.TryAdd(directory, 0))
+                {
+                    logger.LogWarning(ex, "Failed to remove stale invoice PDF work directory {Directory}.", directory);
+                }
             }
         }
     }
