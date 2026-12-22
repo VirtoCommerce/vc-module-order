@@ -17,7 +17,7 @@ namespace VirtoCommerce.OrdersModule.Data.SqlServer.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -596,6 +596,8 @@ namespace VirtoCommerce.OrdersModule.Data.SqlServer.Migrations
                     b.HasIndex("OuterId");
 
                     b.HasIndex("CustomerId", "CreatedDate");
+
+                    b.HasIndex("OrganizationId", "StoreId");
 
                     b.ToTable("CustomerOrder", (string)null);
                 });

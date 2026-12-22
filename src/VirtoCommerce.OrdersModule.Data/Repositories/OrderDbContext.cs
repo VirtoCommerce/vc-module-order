@@ -33,6 +33,7 @@ namespace VirtoCommerce.OrdersModule.Data.Repositories
                 builder.Property(x => x.TaxPercentRate).HasColumnType("decimal(18,4)");
                 builder.HasIndex(x => x.OuterId);
                 builder.HasIndex(x => new { x.CustomerId, x.CreatedDate });
+                builder.HasIndex(x => new { x.OrganizationId, x.StoreId });
             });
 
             #endregion
