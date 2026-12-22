@@ -144,6 +144,14 @@ namespace VirtoCommerce.OrdersModule.Web
                     config.GetSection("HtmlToPdf").Bind(opts);
                 })
                 .Validate(opts => opts.ConversionTimeout > TimeSpan.Zero, "HtmlToPdf:ConversionTimeout must be a positive timeout.")
+                // A config binder reads a bare number like "60" as 60 days, not 60 seconds - the kind of typo
+                // this value can't otherwise reject, since it is still "positive". An upper bound well below
+                // CancellationTokenSource's own ~49.7-day ceiling (its constructor throws past that, since it
+                // stores the delay as milliseconds in a uint) means a mistyped value fails fast at startup
+                // instead of only surfacing the first time a conversion actually runs - by which point its
+                // worker process has already been started (see ProcessPdfConversionRunner.ConvertCoreAsync's
+                // catch-all kill for why that matters).
+                .Validate(opts => opts.ConversionTimeout < TimeSpan.FromHours(24), "HtmlToPdf:ConversionTimeout must be less than 24 hours.")
                 .Validate(opts => opts.MaxConcurrentConversions > 0, "HtmlToPdf:MaxConcurrentConversions must be a positive number.");
 
             serviceCollection.AddTransient<IIndexedCustomerOrderSearchService, IndexedCustomerOrderSearchService>();

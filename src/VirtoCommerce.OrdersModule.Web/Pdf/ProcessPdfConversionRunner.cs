@@ -86,24 +86,36 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             process.Start();
             var stderrTask = process.StandardError.ReadToEndAsync();
 
-            if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken))
+            try
             {
-                await ObserveAsync(stderrTask);
-                cancellationToken.ThrowIfCancellationRequested();
-                throw new TimeoutException($"PDF generation did not complete within {timeout}.");
-            }
+                if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken))
+                {
+                    await ObserveAsync(stderrTask);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw new TimeoutException($"PDF generation did not complete within {timeout}.");
+                }
 
-            var stderr = await stderrTask;
-            if (process.ExitCode != 0)
+                var stderr = await stderrTask;
+                if (process.ExitCode != 0)
+                {
+                    // The worker's stderr can carry a full .NET stack trace (internal paths, type names) - log it
+                    // server-side instead of putting it in the exception message, which the platform's generic
+                    // exception handling can return to the API client as-is outside Development.
+                    _logger.LogError("PDF generation failed (exit code {ExitCode}): {Stderr}", process.ExitCode, stderr);
+                    throw new InvalidOperationException("PDF generation failed. See server logs for details.");
+                }
+
+                return await File.ReadAllBytesAsync(outputFilePath, cancellationToken);
+            }
+            catch
             {
-                // The worker's stderr can carry a full .NET stack trace (internal paths, type names) - log it
-                // server-side instead of putting it in the exception message, which the platform's generic
-                // exception handling can return to the API client as-is outside Development.
-                _logger.LogError("PDF generation failed (exit code {ExitCode}): {Stderr}", process.ExitCode, stderr);
-                throw new InvalidOperationException("PDF generation failed. See server logs for details.");
+                // WaitForExitOrKillAsync already kills the process on an ordinary timeout/cancellation, but any
+                // other failure past this point (e.g. a misconfigured ConversionTimeout large enough to overflow
+                // CancellationTokenSource's own ~49.7-day ceiling) would otherwise leave an already-started
+                // worker process running unsupervised, with nothing left to ever stop it.
+                TryKill(process);
+                throw;
             }
-
-            return await File.ReadAllBytesAsync(outputFilePath, cancellationToken);
         }
         finally
         {

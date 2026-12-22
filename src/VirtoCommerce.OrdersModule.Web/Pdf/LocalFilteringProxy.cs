@@ -174,9 +174,12 @@ internal static partial class LocalFilteringProxy
         {
             try
             {
+                // ArgumentException: Dns.GetHostAddressesAsync rejects a malformed domain name (e.g. one with an
+                // invalid character) before ever resolving it - treated the same as "couldn't resolve" rather than
+                // left to propagate and fail the connection with no caller-visible reason.
                 addresses = await Dns.GetHostAddressesAsync(request.DomainName, token);
             }
-            catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException)
             {
                 return null;
             }

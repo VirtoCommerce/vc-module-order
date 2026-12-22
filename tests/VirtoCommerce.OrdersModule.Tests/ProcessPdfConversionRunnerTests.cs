@@ -10,6 +10,7 @@ using Xunit;
 
 namespace VirtoCommerce.OrdersModule.Tests;
 
+[Collection("InvoicePdfPipeline")]
 public class ProcessPdfConversionRunnerTests
 {
     private static readonly string HangingProcessDllPath = Path.Combine(AppContext.BaseDirectory, "HangingTestProcess", "HangingTestProcess.dll");
@@ -83,7 +84,7 @@ public class ProcessPdfConversionRunnerTests
     }
 
     [Fact]
-    public async Task ConvertAsync_WhenConcurrencyLimitIsReached_QueuedCallRespectsCancellationWithoutRunning()
+    public async Task ConvertAsync_WhenConcurrencyLimitIsReached_QueuedCallBlocksUntilCancelledWithoutStartingItsOwnProcess()
     {
         // Arrange
         await using var deadServer = DeadHttpServer.Start();
@@ -92,22 +93,39 @@ public class ProcessPdfConversionRunnerTests
         // Proxy is required (the worker now refuses to render without one). Pointing it at the dead server too
         // keeps the hang: it accepts the connection and never responds, same as a direct request would.
         var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
-        var firstConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var firstConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        // Act
-        var stopwatch = Stopwatch.StartNew();
-        var queuedAct = () => runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(30), new CancellationToken(canceled: true));
+        await WaitUntilAsync(
+            () => CountScopedTempDirectories() > 0,
+            TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken);
+        var tempDirCountWithFirstInFlight = CountScopedTempDirectories();
+
+        // Act: queue a second call behind the only slot using a *live* token, not a pre-cancelled one - an
+        // already-cancelled token throws at the very top of SemaphoreSlim.WaitAsync regardless of whether the
+        // semaphore has any free capacity at all, so it would pass even with no concurrency limit in effect.
+        // A live token forces the call to actually sit on the semaphore wait.
+        using var queuedCts = new CancellationTokenSource();
+        var queuedConversion = runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(30), queuedCts.Token);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        CountScopedTempDirectories().Should().Be(tempDirCountWithFirstInFlight,
+            "with MaxConcurrentConversions=1 and the only slot held by the hanging conversion, the queued call " +
+            "must still be waiting on the semaphore - it must never even reach the point of creating its own " +
+            "scoped work directory, let alone start its own worker process");
 
         // Assert
+        queuedCts.Cancel();
+        var queuedAct = () => queuedConversion;
         await queuedAct.Should().ThrowAsync<OperationCanceledException>(
-            "a second conversion queued behind MaxConcurrentConversions=1 must respect its own cancellation instead " +
+            "a call genuinely queued behind MaxConcurrentConversions=1 must respect its own cancellation instead " +
             "of waiting for the slot the hanging conversion is still holding");
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(500),
-            "an already-cancelled token must be honored by the semaphore wait itself, not only once a worker " +
-            "process has already been started for this call - starting a process takes far longer than this");
+        CountScopedTempDirectories().Should().Be(tempDirCountWithFirstInFlight,
+            "cancelling a call that was genuinely blocked on the semaphore wait must never have let it create " +
+            "its own work directory - or, therefore, start its own worker process - at any point");
         var firstAct = () => firstConversion;
         await firstAct.Should().ThrowAsync<TimeoutException>(
-            "the first conversion must still fail on its own timeout, unaffected by the second call's cancellation");
+            "the first conversion must still run to its own timeout, unaffected by the queued call's cancellation");
     }
 
     [Fact]
@@ -152,6 +170,19 @@ public class ProcessPdfConversionRunnerTests
         catch (OperationCanceledException)
         {
             // The assertion below reports this as a failure with a clear message, rather than an unrelated OCE.
+        }
+    }
+
+    private static int CountScopedTempDirectories() => Directory.GetDirectories(Path.GetTempPath(), "vc-invoice-pdf-*").Length;
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, cancellationToken);
+        while (!condition())
+        {
+            linkedCts.Token.ThrowIfCancellationRequested();
+            await Task.Delay(TimeSpan.FromMilliseconds(20), linkedCts.Token);
         }
     }
 }
