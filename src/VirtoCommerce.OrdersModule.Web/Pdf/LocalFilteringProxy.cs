@@ -32,6 +32,9 @@ internal static partial class LocalFilteringProxy
     [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: resolved to a disallowed address")]
     private static partial void LogDeniedByPolicy(ILogger logger, Socks5Request target);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Denied invoice PDF renderer connection to {Target}: could not be resolved")]
+    private static partial void LogUnresolvable(ILogger logger, Socks5Request target);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Could not reach invoice PDF renderer target {Target}")]
     private static partial void LogHostUnreachable(ILogger logger, Exception exception, Socks5Request target);
 
@@ -83,14 +86,24 @@ internal static partial class LocalFilteringProxy
                 }
 
                 IPAddress targetAddress;
+                bool couldResolve;
                 using (var resolveCts = new CancellationTokenSource(SetupStepTimeout))
                 {
-                    targetAddress = await ResolveAllowedAddressAsync(request, isBlockedAddress, resolveCts.Token);
+                    (targetAddress, couldResolve) = await ResolveAllowedAddressAsync(request, isBlockedAddress, resolveCts.Token);
                 }
 
                 if (targetAddress == null)
                 {
-                    LogDeniedByPolicy(_logger, request);
+                    // Distinguish "resolved, but every address was on the denylist" from "didn't resolve at all" -
+                    // the latter was never actually denied by policy, there was simply nothing to allow or deny.
+                    if (couldResolve)
+                    {
+                        LogDeniedByPolicy(_logger, request);
+                    }
+                    else
+                    {
+                        LogUnresolvable(_logger, request);
+                    }
 
                     using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
                     await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
@@ -164,7 +177,10 @@ internal static partial class LocalFilteringProxy
     // Internal (not private), like IsBlockedAddress below, so a test can exercise the predicate directly.
     internal static bool IsAllowedPort(int port) => port is HttpPort or HttpsPort;
 
-    private static async Task<IPAddress> ResolveAllowedAddressAsync(Socks5Request request, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
+    // The bool distinguishes "resolved, but every address was blocked" (true) from "didn't resolve at all"
+    // (false) - the caller logs a different, accurate message for each instead of calling both "denied by
+    // policy", which a genuine DNS failure never was.
+    private static async Task<(IPAddress Address, bool CouldResolve)> ResolveAllowedAddressAsync(Socks5Request request, Func<IPAddress, bool> isBlockedAddress, CancellationToken token)
     {
         IPAddress[] addresses;
         if (request.Address != null)
@@ -182,11 +198,11 @@ internal static partial class LocalFilteringProxy
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException)
             {
-                return null;
+                return (null, false);
             }
         }
 
-        return Array.Find(addresses, address => !isBlockedAddress(address));
+        return (Array.Find(addresses, address => !isBlockedAddress(address)), true);
     }
 
     // IPv4 range boundaries below, named after the octet(s) that identify each blocked range.

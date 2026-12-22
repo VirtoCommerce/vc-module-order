@@ -127,7 +127,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
         finally
         {
-            TryDeleteDirectory(workDir.FullName);
+            TryDeleteDirectory(workDir.FullName, _logger);
         }
     }
 
@@ -209,7 +209,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
     }
 
-    private static void TryDeleteDirectory(string path)
+    private static void TryDeleteDirectory(string path, ILogger logger)
     {
         try
         {
@@ -217,7 +217,11 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best-effort cleanup; a lingering temp dir is not worth failing the request over.
+            // Best-effort cleanup; a lingering temp dir is not worth failing the request over, but silently
+            // leaving the invoice's HTML (and, until killed, the worker's own TMP/TEMP/TMPDIR contents) behind
+            // indefinitely is worth knowing about - CleanUpStaleScopedTempDirectories removes it eventually, but
+            // only once it crosses the staleness threshold.
+            logger.LogWarning(ex, "Failed to remove invoice PDF work directory {Directory} after conversion.", path);
         }
     }
 

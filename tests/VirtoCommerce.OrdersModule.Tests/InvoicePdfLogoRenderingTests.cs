@@ -160,6 +160,46 @@ public partial class InvoicePdfLogoRenderingTests
             "the https reference must reach the deny proxy as a SOCKS5 domain name on port 443 too");
     }
 
+    [Fact]
+    public async Task GeneratePdf_WithTicketsExactPayload_NeitherLeaksLocalFileNorReachesMetadataService()
+    {
+        // Arrange: the exact payload VCST-7114 itself names - InvoicePdfGenerationTests exercises this same
+        // string, but only ever against a mocked runner; this is the one place it goes through the real,
+        // out-of-process renderer end to end.
+        const string TicketPayload =
+            "<!DOCTYPE html><html><body>" +
+            "<iframe src=\"file:///etc/passwd\"></iframe>" +
+            "<img src=\"http://169.254.169.254/latest/meta-data/\" />" +
+            "</body></html>";
+        var logSpy = new LogSpy();
+        LocalFilteringProxy.Initialize(logSpy);
+        // AllowExternalResources on - the strictest case, since only the address denylist (not merely
+        // "external resources off") can still be relied on to stop the metadata probe here.
+        var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: true, defaultValue: false));
+
+        // Act
+        var pdfBytes = await controller.GeneratePdf(TicketPayload, TestContext.Current.CancellationToken);
+
+        // Assert
+        pdfBytes.Should().NotBeEmpty(
+            "the renderer must actually process this exact document, not fail silently - the negative " +
+            "assertions below would pass vacuously if it never ran");
+        logSpy.Messages.Should().Contain(message => message.Contains("169.254.169.254"),
+            "the cloud metadata probe must reach the filtering proxy's own address denylist, not be resolved " +
+            "or connected to directly by wkhtmltopdf itself");
+
+        if (OperatingSystem.IsLinux())
+        {
+            // Only meaningful where /etc/passwd actually exists - its real content (not a placeholder sentinel
+            // file) is the strongest proof BlockLocalFileAccess stops this exact file:// reference, not just a
+            // substitute one crafted to be easy to detect.
+            var passwdFirstLine = (await File.ReadAllLinesAsync("/etc/passwd", TestContext.Current.CancellationToken))[0];
+            var pdfText = Encoding.Latin1.GetString(pdfBytes);
+            pdfText.Should().NotContain(passwdFirstLine,
+                "the real /etc/passwd's own content must never reach the rendered PDF");
+        }
+    }
+
     private static string RenderInvoiceHtml()
     {
         var templateText = File.ReadAllText(GetInvoiceTemplatePath());
