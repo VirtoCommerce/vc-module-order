@@ -134,6 +134,9 @@ public class LocalFilteringProxyTests
         reply.Should().Be(Socks5Protocol.ReplyConnectionNotAllowed,
             "a publicly-routable address on a non-http(s) port must still be denied - the port allowlist narrows " +
             "the proxy to ordinary web resources regardless of what the address check alone would allow");
+        logSpy.Messages.Should().Contain(message => message.Contains("93.184.215.14:8080"),
+            "a port-denied connection must be logged with its target too, or an operator enabling " +
+            "AllowExternalResources later has nothing to tell them why a non-standard-port resource never loaded");
     }
 
     private static async Task AcceptOnceAllowingAnyAddressAsync(TcpListener listener, CancellationToken cancellationToken)
