@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Tillåt externa resurser i faktura-PDF",
-      "description": "Tillåter faktura-PDF-renderaren att ladda bilder (och andra externa resurser) från publika adresser; interna adresser och molnets metadataadresser förblir blockerade oavsett, tillsammans med åtkomst till lokala filer och körning av JavaScript"
+      "description": "Tillåter faktura-PDF-renderaren att ladda bilder (och andra externa resurser) från publika adresser; interna adresser och molnets metadataadresser förblir blockerade oavsett, tillsammans med åtkomst till lokala filer och körning av JavaScript. I Windows blockerar den här inställningen inte sökvägar till nätverksresurser (UNC)"
     }
   },
   "module": {

@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Salli ulkoiset resurssit laskun PDF:ssä",
-      "description": "Sallii laskun PDF-muodostimen ladata kuvia (ja muita ulkoisia resursseja) julkisista osoitteista; sisäiset osoitteet ja pilven metatietojen osoitteet pysyvät joka tapauksessa estettyinä, samoin kuin paikallisten tiedostojen käyttö ja JavaScriptin suoritus"
+      "description": "Sallii laskun PDF-muodostimen ladata kuvia (ja muita ulkoisia resursseja) julkisista osoitteista; sisäiset osoitteet ja pilven metatietojen osoitteet pysyvät joka tapauksessa estettyinä, samoin kuin paikallisten tiedostojen käyttö ja JavaScriptin suoritus. Windowsissa tämä asetus ei estä verkkojakojen polkuja (UNC)"
     }
   },
   "module": {

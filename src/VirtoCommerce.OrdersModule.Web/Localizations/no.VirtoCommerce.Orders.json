@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Tillat eksterne ressurser i faktura-PDF",
-      "description": "Lar faktura-PDF-rendereren laste inn bilder (og andre eksterne ressurser) fra offentlige adresser; interne adresser og skyens metadataadresser forblir blokkert uansett, sammen med tilgang til lokale filer og kjøring av JavaScript"
+      "description": "Lar faktura-PDF-rendereren laste inn bilder (og andre eksterne ressurser) fra offentlige adresser; interne adresser og skyens metadataadresser forblir blokkert uansett, sammen med tilgang til lokale filer og kjøring av JavaScript. På Windows blokkerer ikke denne innstillingen stier til delte nettverksmapper (UNC)"
     }
   },
   "module": {

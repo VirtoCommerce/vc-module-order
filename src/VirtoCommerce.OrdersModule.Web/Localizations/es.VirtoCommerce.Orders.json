@@ -642,7 +642,7 @@
     },
     "Order.Invoice.Pdf.AllowExternalResources": {
       "title": "Permitir recursos externos en el PDF de factura",
-      "description": "Permite que el renderizador del PDF de factura cargue imágenes (y cualquier otro recurso externo) desde direcciones públicas; las direcciones internas y de metadatos en la nube permanecen bloqueadas en cualquier caso, junto con el acceso a archivos locales y la ejecución de JavaScript"
+      "description": "Permite que el renderizador del PDF de factura cargue imágenes (y cualquier otro recurso externo) desde direcciones públicas; las direcciones internas y de metadatos en la nube permanecen bloqueadas en cualquier caso, junto con el acceso a archivos locales y la ejecución de JavaScript. En Windows, esta opción no bloquea las rutas de recursos compartidos de red (UNC)"
     }
   },
   "module": {
