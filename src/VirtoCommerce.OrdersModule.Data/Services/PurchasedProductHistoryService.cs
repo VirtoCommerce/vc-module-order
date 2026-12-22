@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -19,6 +20,8 @@ namespace VirtoCommerce.OrdersModule.Data.Services;
 
 public class PurchasedProductHistoryService : IPurchasedProductHistoryService
 {
+    private const int DefaultQueryBatchSize = 1000;
+
     private readonly Func<IOrderRepository> _repositoryFactory;
     private readonly IPlatformMemoryCache _platformMemoryCache;
     private readonly ICurrencyService _currencyService;
@@ -58,12 +61,25 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
 
         using var repository = _repositoryFactory();
 
-        var lines = await SelectLines(BuildOrderQuery(repository, request), BuildLineItemQuery(repository).Where(x => productIds.Contains(x.ProductId))).ToListAsync();
+        var orders = BuildOrderQuery(repository, request);
+        var items = BuildLineItemQuery(repository);
+        var lines = new List<PurchasedProductLine>();
+
+        foreach (var batch in productIds.Distinct().Chunk(QueryBatchSize))
+        {
+            lines.AddRange(await SelectLines(orders, items.Where(x => batch.Contains(x.ProductId))).ToListAsync());
+        }
 
         await CalculatePricesAsync(lines);
 
         return lines;
     }
+
+    /// <summary>
+    /// The most values one query filters by. EF sends each value of a list as its own SQL parameter,
+    /// and SQL Server takes at most 2,100 parameters in one command.
+    /// </summary>
+    protected virtual int QueryBatchSize => DefaultQueryBatchSize;
 
     protected virtual void EnsureScope(PurchasedProductHistoryRequest request)
     {
@@ -125,11 +141,17 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         }
 
         // Nullable: the platform maps dates through a DateTime? converter, and PostgreSQL fails to translate a list of non-nullable ones.
-        var lastOrderDates = totals.Select(x => (DateTime?)x.LastOrderDate).Distinct().ToList();
-        var lastOrderLines = await SelectLines(orders.Where(x => lastOrderDates.Contains(x.CreatedDate)), items).ToListAsync();
+        var lastOrderDates = totals.Select(x => (DateTime?)x.LastOrderDate).Distinct();
+        var lastOrderLines = new List<PurchasedProductLine>();
+
+        foreach (var batch in lastOrderDates.Chunk(QueryBatchSize))
+        {
+            lastOrderLines.AddRange(await SelectLines(orders.Where(x => batch.Contains(x.CreatedDate)), items).ToListAsync());
+        }
 
         await CalculatePricesAsync(lastOrderLines);
 
+        var orderStatuses = await GetOrderStatusesAsync(repository, request);
         var linesByProduct = lastOrderLines.ToLookup(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
         var summaries = new List<PurchasedProductSummary>();
 
@@ -156,11 +178,23 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
             summary.OrderDaysCount = total.OrderDaysCount;
             summary.LastQuantity = lines.Where(x => x.OrderId == lastLine.OrderId).Sum(x => x.Quantity);
             summary.LastLine = lastLine;
+            summary.OrderStatuses = orderStatuses[total.ProductId].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             summaries.Add(summary);
         }
 
         return summaries;
+    }
+
+    protected virtual async Task<ILookup<string, string>> GetOrderStatusesAsync(IOrderRepository repository, PurchasedProductHistoryRequest request)
+    {
+        var statuses = await BuildOrderQuery(repository, request)
+            .Join(BuildLineItemQuery(repository), order => order.Id, item => item.CustomerOrderId, (order, item) => new { item.ProductId, order.Status })
+            .Where(x => !string.IsNullOrEmpty(x.Status))
+            .Distinct()
+            .ToListAsync();
+
+        return statuses.ToLookup(x => x.ProductId, x => x.Status, StringComparer.OrdinalIgnoreCase);
     }
 
     protected virtual IQueryable<CustomerOrderEntity> BuildOrderQuery(IOrderRepository repository, PurchasedProductHistoryRequest request)
@@ -185,42 +219,84 @@ public class PurchasedProductHistoryService : IPurchasedProductHistoryService
         return repository.LineItems.Where(x => !x.IsGift);
     }
 
+    /// <summary>
+    /// When an order is cancelled. The one rule for both the totals, which leave such orders out, and <see cref="PurchasedProductLine.IsCancelled"/>.
+    /// </summary>
+    protected virtual Expression<Func<CustomerOrderEntity, bool>> IsCancelledOrder()
+    {
+        // A buyer who cancels an order on the storefront sets only the status, not the flag.
+        return x => x.IsCancelled || x.Status == CustomerOrderStatus.Cancelled;
+    }
+
+    /// <summary>
+    /// When an order line is cancelled. The one rule for both the totals, which leave such lines out, and <see cref="PurchasedProductLine.IsCancelled"/>.
+    /// </summary>
+    protected virtual Expression<Func<LineItemEntity, bool>> IsCancelledLineItem()
+    {
+        return x => x.IsCancelled;
+    }
+
     protected virtual IQueryable<CustomerOrderEntity> WhereNotCancelled(IQueryable<CustomerOrderEntity> orders)
     {
-        return orders.Where(x => !x.IsCancelled && x.Status != CustomerOrderStatus.Cancelled);
+        return orders.Where(Negate(IsCancelledOrder()));
     }
 
     protected virtual IQueryable<LineItemEntity> WhereNotCancelled(IQueryable<LineItemEntity> items)
     {
-        return items.Where(x => !x.IsCancelled);
+        return items.Where(Negate(IsCancelledLineItem()));
     }
 
     protected virtual IQueryable<PurchasedProductLine> SelectLines(IQueryable<CustomerOrderEntity> orders, IQueryable<LineItemEntity> items)
     {
+        Expression<Func<CustomerOrderEntity, LineItemEntity, bool, PurchasedProductLine>> selector = (order, item, isCancelled) => new PurchasedProductLine
+        {
+            OrderId = order.Id,
+            OrderNumber = order.Number,
+            OrderDate = order.CreatedDate,
+            OrderStatus = order.Status,
+            IsCancelled = isCancelled,
+            ProductId = item.ProductId,
+            Name = item.Name,
+            Sku = item.Sku,
+            ImageUrl = item.ImageUrl,
+            CatalogId = item.CatalogId,
+            CategoryId = item.CategoryId,
+            Quantity = item.Quantity,
+            Price = item.Price,
+            DiscountAmount = item.DiscountAmount,
+            TaxPercentRate = item.TaxPercentRate,
+            IsDiscountAmountRounded = item.IsDiscountAmountRounded,
+            Currency = item.Currency,
+        };
+
+        var order = selector.Parameters[0];
+        var item = selector.Parameters[1];
+        var isCancelled = Expression.OrElse(Bind(IsCancelledOrder(), order), Bind(IsCancelledLineItem(), item));
+        var body = new ParameterReplacer(selector.Parameters[2], isCancelled).Visit(selector.Body);
+
         return orders.Join(
             items,
-            order => order.Id,
-            item => item.CustomerOrderId,
-            (order, item) => new PurchasedProductLine
-            {
-                OrderId = order.Id,
-                OrderNumber = order.Number,
-                OrderDate = order.CreatedDate,
-                OrderStatus = order.Status,
-                IsCancelled = order.IsCancelled || order.Status == CustomerOrderStatus.Cancelled || item.IsCancelled,
-                ProductId = item.ProductId,
-                Name = item.Name,
-                Sku = item.Sku,
-                ImageUrl = item.ImageUrl,
-                CatalogId = item.CatalogId,
-                CategoryId = item.CategoryId,
-                Quantity = item.Quantity,
-                Price = item.Price,
-                DiscountAmount = item.DiscountAmount,
-                TaxPercentRate = item.TaxPercentRate,
-                IsDiscountAmountRounded = item.IsDiscountAmountRounded,
-                Currency = item.Currency,
-            });
+            x => x.Id,
+            x => x.CustomerOrderId,
+            Expression.Lambda<Func<CustomerOrderEntity, LineItemEntity, PurchasedProductLine>>(body, order, item));
+    }
+
+    private static Expression<Func<T, bool>> Negate<T>(Expression<Func<T, bool>> predicate)
+    {
+        return Expression.Lambda<Func<T, bool>>(Expression.Not(predicate.Body), predicate.Parameters);
+    }
+
+    private static Expression Bind<T>(Expression<Func<T, bool>> predicate, ParameterExpression parameter)
+    {
+        return new ParameterReplacer(predicate.Parameters[0], parameter).Visit(predicate.Body);
+    }
+
+    private sealed class ParameterReplacer(ParameterExpression parameter, Expression replacement) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            return node == parameter ? replacement : base.VisitParameter(node);
+        }
     }
 
     protected virtual async Task CalculatePricesAsync(IList<PurchasedProductLine> lines)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
@@ -122,6 +123,25 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
 
         summaries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetSummariesNoCacheAsync_TakesTheStatusesOfAllOrdersWithTheProduct_CancelledOnesIncluded()
+    {
+        _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 5, status: "Completed"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 4, status: "completed"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("3", Customer, Organization, daysAgo: 3, status: ModuleConstants.CustomerOrderStatus.Cancelled), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("4", Customer, Organization, daysAgo: 2, status: "Processing"), Item("p1", quantity: 1, price: 10m, isCancelled: true), Item("p2", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("5", Customer, Organization, daysAgo: 1, status: "Shipped"), Item("p1", quantity: 1, price: 10m, isGift: true));
+        _database.SeedOrder(Order("6", "another-customer", Organization, status: "Rejected"), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("7", Customer, Organization, status: "Draft", isPrototype: true), Item("p1", quantity: 1, price: 10m));
+        _database.SeedOrder(Order("8", Customer, Organization, status: ""), Item("p1", quantity: 1, price: 10m));
+
+        var summaries = await GetSummariesNoCacheAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer });
+
+        summaries.Single(x => x.ProductId == "p1").OrderStatuses.Select(x => x.ToUpperInvariant())
+            .Should().BeEquivalentTo("COMPLETED", "CANCELLED", "PROCESSING");
+        summaries.Single(x => x.ProductId == "p2").OrderStatuses.Should().Equal("Processing");
     }
 
     [Fact]
@@ -257,6 +277,55 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSummariesNoCacheAsync_LastOrderDatesInSeveralBatches_SameAsInOne()
+    {
+        _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 30), Item("p1", quantity: 2, price: 10m), Item("p2", quantity: 1, price: 5m));
+        _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 10), Item("p1", quantity: 3, price: 12m), Item("p3", quantity: 4, price: 7m));
+        _database.SeedOrder(Order("3", Customer, Organization, daysAgo: 5), Item("p3", quantity: 1, price: 7m), Item("p4", quantity: 6, price: 2m));
+        var request = new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer };
+        var service = CreateService(Mock.Of<IPlatformMemoryCache>());
+        var batchedService = new TestablePurchasedProductHistoryService(_database.CreateRepository, Mock.Of<IPlatformMemoryCache>(), CreateCurrencyService()) { BatchSize = 1 };
+
+        var summaries = await service.LoadAsync(request);
+        var batchedSummaries = await batchedService.LoadAsync(request);
+
+        summaries.Should().HaveCount(4);
+        batchedSummaries.Should().BeEquivalentTo(summaries);
+    }
+
+    [Fact]
+    public async Task GetLinesAsync_ProductsInSeveralBatches_ReadsEveryProduct()
+    {
+        _database.SeedOrder(Order("1", Customer, Organization), Item("p1", quantity: 1, price: 10m), Item("p2", quantity: 1, price: 10m), Item("p3", quantity: 1, price: 10m));
+        var service = new TestablePurchasedProductHistoryService(_database.CreateRepository, Mock.Of<IPlatformMemoryCache>(), CreateCurrencyService()) { BatchSize = 2 };
+
+        var lines = await service.GetLinesAsync(new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer }, ["p1", "p2", "p3", "p1"]);
+
+        lines.Select(x => x.ProductId).Should().BeEquivalentTo(["p1", "p2", "p3"]);
+    }
+
+    [Fact]
+    public async Task CancelledOrderRuleOverridden_AppliesToTheSummariesAndTheLines()
+    {
+        // A project that adds a cancelled status overrides one method, and both reads follow it.
+        _database.SeedOrder(Order("1", Customer, Organization, daysAgo: 10), Item("p1", quantity: 2, price: 10m));
+        _database.SeedOrder(Order("2", Customer, Organization, daysAgo: 5, status: "Rejected"), Item("p1", quantity: 3, price: 10m));
+        var request = new PurchasedProductHistoryRequest { StoreId = Store, CustomerId = Customer };
+        var service = new TestablePurchasedProductHistoryService(_database.CreateRepository, Mock.Of<IPlatformMemoryCache>(), CreateCurrencyService()) { CancelledStatus = "Rejected" };
+
+        var summary = (await service.LoadAsync(request)).Single();
+        var lines = await service.GetLinesAsync(request, ["p1"]);
+
+        summary.OrdersCount.Should().Be(1);
+        summary.LastLine.OrderNumber.Should().Be("1");
+        lines.ToDictionary(x => x.OrderNumber, x => x.IsCancelled).Should().BeEquivalentTo(new Dictionary<string, bool>
+        {
+            ["1"] = false,
+            ["2"] = true,
+        });
+    }
+
+    [Fact]
     public async Task GetLinesAsync_NoProducts_ReadsNothing()
     {
         var repositoryFactory = new Mock<Func<IOrderRepository>>();
@@ -338,12 +407,14 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
         var summaries = await service.GetSummariesAsync(request);
         summaries[0].Quantity = 100;
         summaries[0].LastLine.Quantity = 100;
+        summaries[0].OrderStatuses.Clear();
         summaries.Clear();
         var cached = await service.GetSummariesAsync(request);
 
         var summary = cached.Should().ContainSingle().Subject;
         summary.Quantity.Should().Be(1);
         summary.LastLine.Quantity.Should().Be(1);
+        summary.OrderStatuses.Should().Equal("New");
     }
 
     [Fact]
@@ -428,9 +499,28 @@ public sealed class PurchasedProductHistoryServiceTests : IDisposable
     private sealed class TestablePurchasedProductHistoryService(Func<IOrderRepository> repositoryFactory, IPlatformMemoryCache platformMemoryCache, ICurrencyService currencyService)
         : PurchasedProductHistoryService(repositoryFactory, platformMemoryCache, currencyService)
     {
+        public int? BatchSize { get; init; }
+
+        public string CancelledStatus { get; init; }
+
+        protected override int QueryBatchSize => BatchSize ?? base.QueryBatchSize;
+
         public Task<IList<PurchasedProductSummary>> LoadAsync(PurchasedProductHistoryRequest request)
         {
             return GetSummariesNoCacheAsync(request);
+        }
+
+        protected override Expression<Func<CustomerOrderEntity, bool>> IsCancelledOrder()
+        {
+            if (CancelledStatus is null)
+            {
+                return base.IsCancelledOrder();
+            }
+
+            var status = CancelledStatus;
+            Expression<Func<CustomerOrderEntity, bool>> isCancelled = x => x.IsCancelled || x.Status == ModuleConstants.CustomerOrderStatus.Cancelled || x.Status == status;
+
+            return isCancelled;
         }
     }
 }
