@@ -70,6 +70,15 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 },
             };
 
+            // wkhtmltopdf creates its own internal temp files (e.g. "wktemp-*") under the process's temp
+            // directory while converting. If the process is killed on timeout, those are never cleaned up by
+            // wkhtmltopdf itself and would otherwise leak a full copy of the invoice's HTML into the shared
+            // system temp folder indefinitely. Redirecting TMP/TEMP/TMPDIR to this request's own scoped workDir
+            // means they're deleted along with it in the `finally` below, killed process or not.
+            process.StartInfo.Environment["TMP"] = workDir.FullName;
+            process.StartInfo.Environment["TEMP"] = workDir.FullName;
+            process.StartInfo.Environment["TMPDIR"] = workDir.FullName;
+
             process.Start();
             var stderrTask = process.StandardError.ReadToEndAsync();
 

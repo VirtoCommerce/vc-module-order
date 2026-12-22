@@ -62,7 +62,9 @@ public class ProcessPdfConversionRunnerTests
         var runner = new ProcessPdfConversionRunner();
         var hangingHtml = $"<html><body><img src=\"http://127.0.0.1:{deadServer.Port}/\"></body></html>";
         const string fastHtml = "<html><body>fast</body></html>";
-        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8" };
+        // Proxy is required (the worker now refuses to render without one). Pointing it at the dead server too
+        // keeps the hang: it accepts the connection and never responds, same as a direct request would.
+        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
 
         // Act
         var hangingConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
@@ -86,7 +88,9 @@ public class ProcessPdfConversionRunnerTests
         await using var deadServer = DeadHttpServer.Start();
         var runner = new ProcessPdfConversionRunner(maxConcurrentConversions: 1);
         var hangingHtml = $"<html><body><img src=\"http://127.0.0.1:{deadServer.Port}/\"></body></html>";
-        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8" };
+        // Proxy is required (the worker now refuses to render without one). Pointing it at the dead server too
+        // keeps the hang: it accepts the connection and never responds, same as a direct request would.
+        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
         var firstConversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         using var queuedCallCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 

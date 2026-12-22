@@ -21,8 +21,16 @@
          size for nothing - GeneratePathProperty's $(PkgDinkToPdfCopy) still resolves to the package cache regardless. -->
     <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" ExcludeAssets="native" />
   </ItemGroup>
+  <!-- No ProjectReference to Core: this process gets none of the platform host's already-loaded assemblies
+       (it's a separate OS process, not an in-process module), but the real packaged build still applies
+       module.ignore - which assumes every DLL in the module's own tree is loaded in-process and therefore
+       strips platform-shared assemblies like VirtoCommerce.Platform.Core.dll - everywhere in the module,
+       PdfWorker's own folder included. A ProjectReference here would pull that (and its own transitive
+       graph) into PdfWorker's publish output, only for the real build to strip it back out. Compiling the
+       two small, dependency-free DTOs directly avoids depending on Core at all. -->
   <ItemGroup>
-    <ProjectReference Include="..\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
+    <Compile Include="..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs" Link="Model\PdfConversionRequest.cs" />
+    <Compile Include="..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" Link="Model\PdfConversionSettings.cs" />
   </ItemGroup>
 
   <!-- .NET's native-library resolver only finds a dependency sitting flat next to the executable, not in

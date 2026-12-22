@@ -22,6 +22,15 @@ internal static class Program
             var settings = request.Settings;
             var htmlContent = File.ReadAllText(request.HtmlFilePath);
 
+            // The caller always sets Proxy to one of the two local proxies, but this process is the last line of
+            // defense against a request that somehow reaches it without one - refuse rather than silently render
+            // with direct network access.
+            if (string.IsNullOrEmpty(settings.Proxy))
+            {
+                Console.Error.WriteLine("Refusing to convert: no Proxy was set on the request.");
+                return 1;
+            }
+
             var doc = new HtmlToPdfDocument
             {
                 GlobalSettings = {
@@ -47,6 +56,15 @@ internal static class Program
 
             var converter = new SynchronizedConverter(new PdfTools());
             var pdfBytes = converter.Convert(doc);
+
+            // wkhtmltopdf can return a 0-byte result (an internal rendering failure it doesn't surface as an
+            // exception) and still exit 0 - treat that as a failure instead of writing an empty "invoice".
+            if (pdfBytes == null || pdfBytes.Length == 0)
+            {
+                Console.Error.WriteLine("PDF conversion produced an empty result.");
+                return 1;
+            }
+
             File.WriteAllBytes(request.OutputFilePath, pdfBytes);
             return 0;
         }
