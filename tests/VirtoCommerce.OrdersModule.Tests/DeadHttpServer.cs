@@ -31,6 +31,33 @@ internal sealed class DeadHttpServer : IAsyncDisposable
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
+    // Proof a client actually reached this server, as opposed to merely that the caller's own scoped work
+    // directory was created - that happens synchronously before the caller even starts its worker process.
+    public bool HasAnyAcceptedConnection => !_acceptedClients.IsEmpty;
+
+    // Proof an accepted connection was genuinely torn down (its OS process killed, not merely asked to stop) -
+    // this server never writes anything back, so a readable socket reporting zero bytes available means the
+    // peer sent a FIN/RST, not real data.
+    public bool IsAnyAcceptedConnectionClosed()
+    {
+        foreach (var client in _acceptedClients)
+        {
+            try
+            {
+                if (client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0)
+                {
+                    return true;
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private async Task AcceptLoopAsync(CancellationToken token)
     {
         while (!token.IsCancellationRequested)

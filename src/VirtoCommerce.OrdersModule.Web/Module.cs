@@ -151,9 +151,10 @@ namespace VirtoCommerce.OrdersModule.Web
                 // error instead of ArgumentOutOfRangeException from deep inside a conversion. This still isn't
                 // caught at application startup - IPdfConversionRunner is resolved lazily (see
                 // OrderModuleController's own Lazy<IPdfConversionRunner> constructor parameter), so the error
-                // surfaces only on the first invoice request, not before - by which point its worker process has
-                // already been started (see ProcessPdfConversionRunner.ConvertCoreAsync's catch-all kill for why
-                // that matters).
+                // surfaces only on the first invoice request, not before - but still before that request's own
+                // worker process is ever started: GeneratePdf reads HtmlToPdfOptions.Value (triggering this
+                // validation) while building the conversion's settings, strictly before it calls
+                // IPdfConversionRunner.ConvertAsync, which is the only thing that launches a worker process.
                 .Validate(opts => opts.ConversionTimeout < TimeSpan.FromHours(24), "HtmlToPdf:ConversionTimeout must be less than 24 hours.")
                 .Validate(opts => opts.MaxConcurrentConversions > 0, "HtmlToPdf:MaxConcurrentConversions must be a positive number.");
 
@@ -202,8 +203,10 @@ namespace VirtoCommerce.OrdersModule.Web
             // that same platform process. If the platform crashes or is killed outright while a conversion is in
             // flight, its still-running worker process finishes the conversion on its own and exits normally,
             // leaving the invoice's HTML and rendered PDF behind in the shared system temp folder indefinitely,
-            // with nothing left to ever clean it up. Nothing should still be in flight this early at startup, so
-            // any such directory found here is necessarily a leftover from a prior crash - safe to remove outright.
+            // with nothing left to ever clean it up. Age-gated, not "every directory found here is a leftover":
+            // with two platform instances (or an IIS recycle starting a new process before the old one has fully
+            // stopped) sharing the same system temp folder, a directory here can legitimately belong to a
+            // conversion that is still genuinely in flight on another process.
             CleanUpStaleScopedTempDirectories(loggerFactory.CreateLogger(typeof(Module).FullName));
 
             var dynamicPropertyRegistrar = appBuilder.ApplicationServices.GetRequiredService<IDynamicPropertyRegistrar>();
@@ -295,23 +298,41 @@ namespace VirtoCommerce.OrdersModule.Web
         // Matches the prefix ProcessPdfConversionRunner.ConvertCoreAsync passes to Directory.CreateTempSubdirectory.
         private const string ScopedTempDirectoryPrefix = "vc-invoice-pdf-";
 
-        private static void CleanUpStaleScopedTempDirectories(ILogger logger)
+        // The validation above caps ConversionTimeout at 24 hours, so no legitimately-still-running conversion -
+        // on this process or another instance/process sharing the same temp folder - can be older than that
+        // worst case plus a safety margin. Each conversion also keeps touching its own directory for as long as
+        // it is genuinely active (its worker's TMP/TEMP/TMPDIR point at it, so wkhtmltopdf's own temp files land
+        // there throughout the conversion - see ProcessPdfConversionRunner.ConvertCoreAsync), so only a
+        // directory whose last write is this old can safely be assumed abandoned.
+        private static readonly TimeSpan StaleScopedTempDirectoryAge = TimeSpan.FromHours(25);
+
+        // Internal (not private) and parameterized, so a test can exercise this against an isolated directory
+        // with a short staleness threshold instead of the real system temp folder and a 25-hour wait.
+        internal static void CleanUpStaleScopedTempDirectories(ILogger logger, string tempRoot = null, TimeSpan? staleAfter = null)
         {
-            string[] staleDirectories;
+            var root = tempRoot ?? Path.GetTempPath();
+            var threshold = staleAfter ?? StaleScopedTempDirectoryAge;
+
+            string[] candidateDirectories;
             try
             {
-                staleDirectories = Directory.GetDirectories(Path.GetTempPath(), $"{ScopedTempDirectoryPrefix}*");
+                candidateDirectories = Directory.GetDirectories(root, $"{ScopedTempDirectoryPrefix}*");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", Path.GetTempPath());
+                logger.LogWarning(ex, "Failed to enumerate stale invoice PDF work directories under {TempPath}.", root);
                 return;
             }
 
-            foreach (var directory in staleDirectories)
+            foreach (var directory in candidateDirectories)
             {
                 try
                 {
+                    if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(directory) < threshold)
+                    {
+                        continue;
+                    }
+
                     Directory.Delete(directory, recursive: true);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

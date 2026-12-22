@@ -210,35 +210,33 @@ public class ProcessPdfConversionRunnerTests
     }
 
     [Fact]
-    public async Task ConvertAsync_WhenCancelledWhileItsOwnWorkerProcessIsAlreadyRunning_StopsPromptlyAndFreesItsConcurrencySlot()
+    public async Task ConvertAsync_WhenCancelledWhileItsOwnWorkerProcessIsAlreadyRunning_KillsItsConnectionToTheNetworkResource()
     {
-        // Arrange: MaxConcurrentConversions=1, so a second call only completes quickly once the cancelled
-        // call's slot is actually freed - proving its worker process was genuinely killed, not merely
-        // abandoned while still holding the slot. Distinct from the already-covered "queued behind the
-        // semaphore" cancellation case: this one cancels only once the worker process has actually started.
+        // Arrange: waiting for the call's own scoped work directory to appear is not enough proof the worker
+        // process is actually running - that directory is created synchronously, before the process is even
+        // started, so cancelling right after it appears can race ahead of the process ever starting at all, and
+        // would then also be indistinguishable from the already-covered "queued behind the semaphore" case.
+        // Waiting for the renderer to actually connect to the dead server proves its worker process is
+        // genuinely running and mid-network-call before cancellation ever fires.
         await using var deadServer = DeadHttpServer.Start();
-        var runner = new ProcessPdfConversionRunner(maxConcurrentConversions: 1);
+        var runner = new ProcessPdfConversionRunner();
         var hangingHtml = $"<html><body><img src=\"http://127.0.0.1:{deadServer.Port}/\"></body></html>";
         var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{deadServer.Port}" };
         using var liveCts = new CancellationTokenSource();
         var conversion = runner.ConvertAsync(hangingHtml, settings, TimeSpan.FromSeconds(30), liveCts.Token);
 
-        // Act: wait until the call's own scoped work directory appears - proof its worker process has actually
-        // started, not merely queued behind the semaphore - then cancel it mid-flight.
-        await WaitUntilAsync(() => CountScopedTempDirectories() > 0, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        // Act
+        await WaitUntilAsync(() => deadServer.HasAnyAcceptedConnection, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         liveCts.Cancel();
         var act = () => conversion;
         await act.Should().ThrowAsync<OperationCanceledException>(
             "cancelling a conversion whose own worker process has already started must still stop it, not just refuse to start a new one");
 
-        // Assert
-        var stopwatch = Stopwatch.StartNew();
-        var nextConversion = await runner.ConvertAsync("<html><body>fast</body></html>", settings, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        stopwatch.Stop();
-        nextConversion.Should().NotBeEmpty();
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5),
-            "with only one concurrency slot, a fresh conversion can only proceed once the cancelled call's slot " +
-            "is actually released - proving its worker process was genuinely killed, not merely abandoned");
+        // Assert: the worker process's connection to the dead server must actually drop - proof the OS process
+        // (and every handle it held, its open socket included) was genuinely torn down, not merely that
+        // ConvertAsync's own semaphore slot was released, which Process.Kill() makes happen almost immediately
+        // regardless of whether the kill itself actually succeeds in stopping anything.
+        await WaitUntilAsync(() => deadServer.IsAnyAcceptedConnectionClosed(), TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
