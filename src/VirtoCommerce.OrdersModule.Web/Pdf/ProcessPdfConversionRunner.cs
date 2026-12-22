@@ -97,9 +97,13 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
 
             try
             {
-                if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken))
+                if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken, _logger))
                 {
-                    await ObserveAsync(stderrTask);
+                    // Bounded the same as the kill attempt itself just made inside WaitForExitOrKillAsync: if
+                    // that didn't manage to confirm the process actually exited, its stderr pipe may never
+                    // close either, and this would otherwise wait for it forever - hanging the request (and
+                    // holding its concurrency slot) instead of surfacing the timeout below.
+                    await ObserveAsync(stderrTask.WaitAsync(KillWaitTimeout));
                     cancellationToken.ThrowIfCancellationRequested();
                     throw new TimeoutException($"PDF generation did not complete within {timeout}.");
                 }
@@ -122,7 +126,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 // other failure past this point (e.g. a misconfigured ConversionTimeout large enough to overflow
                 // CancellationTokenSource's own ~49.7-day ceiling) would otherwise leave an already-started
                 // worker process running unsupervised, with nothing left to ever stop it.
-                await TryKillAsync(process);
+                await TryKillAsync(process, _logger);
                 throw;
             }
         }
@@ -138,7 +142,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
     /// <paramref name="cancellationToken"/> is cancelled first. Internal so the one real (non-mocked) test can
     /// exercise it directly against a hung process.
     /// </summary>
-    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout, CancellationToken cancellationToken = default)
+    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout, CancellationToken cancellationToken = default, ILogger logger = null)
     {
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
@@ -150,7 +154,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
         catch (OperationCanceledException)
         {
-            await TryKillAsync(process);
+            await TryKillAsync(process, logger);
             return false;
         }
     }
@@ -200,7 +204,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
     // only runs on an already-exceptional path (timeout, cancellation, or another failure).
     private static readonly TimeSpan KillWaitTimeout = TimeSpan.FromSeconds(10);
 
-    private static async Task TryKillAsync(Process process)
+    private static async Task TryKillAsync(Process process, ILogger logger)
     {
         try
         {
@@ -208,20 +212,41 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             {
                 process.Kill(entireProcessTree: true);
 
-                // Not awaited for its own sake - the immediate caller doesn't depend on the process having
-                // actually exited - but ConvertCoreAsync's own `finally` deletes this process's scoped work
-                // directory right after, and its worker's TMP/TEMP/TMPDIR point into that same directory, so a
-                // process that is still tearing down can still hold an open handle there.
+                // Awaited so ConvertCoreAsync's own `finally` (which deletes this process's scoped work
+                // directory right after) doesn't race a process that is still tearing down and can still hold
+                // an open handle there - its TMP/TEMP/TMPDIR point into that same directory.
                 using var waitCts = new CancellationTokenSource(KillWaitTimeout);
                 await process.WaitForExitAsync(waitCts.Token);
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or OperationCanceledException)
         {
-            // InvalidOperationException: already exited between the check and the call. Win32Exception /
-            // AggregateException: the OS refused or could not complete the kill (e.g. insufficient privileges,
-            // or the process exited mid-kill). OperationCanceledException: KillWaitTimeout elapsed before the
-            // OS finished tearing it down. Either way, there is nothing more this can do about it.
+            // InvalidOperationException: already exited between the check and the call - nothing to log, this
+            // one is the expected case. The rest are real problems worth knowing about: Win32Exception /
+            // AggregateException means the OS refused or could not complete the kill (e.g. insufficient
+            // privileges); OperationCanceledException means KillWaitTimeout elapsed before the OS finished
+            // tearing it down (or confirmed it never would) - either way, the process may still be running.
+            if (ex is not InvalidOperationException)
+            {
+                (logger ?? NullLogger.Instance).LogWarning(ex,
+                    "Could not confirm invoice PDF worker process {ProcessId} was killed within {Timeout}; it may still be running.",
+                    TryGetProcessId(process), KillWaitTimeout);
+            }
+        }
+    }
+
+    // Process.Id throws InvalidOperationException once the process has exited - which is exactly the state
+    // TryKillAsync may be logging about, so the log message itself must tolerate it instead of masking the
+    // real warning with a second exception.
+    private static int? TryGetProcessId(Process process)
+    {
+        try
+        {
+            return process.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
         }
     }
 
