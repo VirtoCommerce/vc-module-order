@@ -343,6 +343,11 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         [Authorize(ModuleConstants.Security.Permissions.Create)]
         public async Task<ActionResult<CustomerOrder>> CreateOrder([FromBody] CustomerOrder customerOrder)
         {
+            if (!await CanCreate(customerOrder))
+            {
+                return Forbid();
+            }
+
             var validationResult = await ValidateAsync(customerOrder);
             if (!validationResult.IsValid)
             {
@@ -355,7 +360,10 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
 
             await customerOrderDataProtectionService.SaveChangesAsync([customerOrder]);
 
-            return Ok(customerOrder);
+            // Return the order as the caller may read it: the save restores withheld prices into the request object
+            var savedOrder = await customerOrderDataProtectionService.GetByIdAsync(customerOrder.Id, CustomerOrderResponseGroup.Full.ToString());
+
+            return Ok(savedOrder);
         }
 
         /// <summary>
@@ -919,6 +927,28 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             }
 
             return operationLog;
+        }
+
+        /// <summary>
+        /// The create permission within the caller's scope for the new order. A body that carries the Id of a stored order changes
+        /// that order, so it also needs the update permission for the stored order and for the order as it will be saved, as on PUT.
+        /// </summary>
+        private async Task<bool> CanCreate(CustomerOrder order)
+        {
+            var authorizationResult = await authorizationService.AuthorizeAsync(User, order, new OrderAuthorizationRequirement(ModuleConstants.Security.Permissions.Create));
+            if (!authorizationResult.Succeeded)
+            {
+                return false;
+            }
+
+            if (order.IsTransient())
+            {
+                return true;
+            }
+
+            var storedOrder = await customerOrderService.GetByIdAsync(order.Id);
+
+            return storedOrder == null || (await CanUpdate(storedOrder) && await CanUpdate(order));
         }
 
         private async Task<bool> CanUpdate(CustomerOrder order)
