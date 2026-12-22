@@ -14,6 +14,7 @@ using VirtoCommerce.OrdersModule.Core;
 using VirtoCommerce.OrdersModule.Core.Events;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.OrdersModule.Data.Caching;
 using VirtoCommerce.OrdersModule.Data.Model;
 using VirtoCommerce.OrdersModule.Data.Repositories;
 using VirtoCommerce.OrdersModule.Data.Services;
@@ -160,6 +161,39 @@ namespace VirtoCommerce.OrdersModule.Tests
                 Times.Once);
         }
 
+
+        [Fact]
+        public async Task SaveChangesAsync_ExpiresThePurchasedProductHistoryOfTheOrdersCustomerAndOrganization()
+        {
+            var order = new CustomerOrder { Id = Guid.NewGuid().ToString(), CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() };
+            var customerToken = PurchasedProductHistoryCacheRegion.CreateChangeToken(new PurchasedProductHistoryRequest { CustomerId = order.CustomerId });
+            var organizationToken = PurchasedProductHistoryCacheRegion.CreateChangeToken(new PurchasedProductHistoryRequest { OrganizationId = order.OrganizationId });
+            var otherCustomerToken = PurchasedProductHistoryCacheRegion.CreateChangeToken(new PurchasedProductHistoryRequest { CustomerId = Guid.NewGuid().ToString() });
+            var service = GetCustomerOrderServiceWithPlatformMemoryCache();
+
+            await service.SaveChangesAsync(new[] { order });
+
+            Assert.True(customerToken.HasChanged);
+            Assert.True(organizationToken.HasChanged);
+            Assert.False(otherCustomerToken.HasChanged);
+        }
+
+        [Fact]
+        public async Task SaveChangesAsync_OrderMovedToAnotherOwner_ExpiresThePurchasedProductHistoryOfThePreviousOwners()
+        {
+            var id = Guid.NewGuid().ToString();
+            var previousOwner = new CustomerOrder { Id = id, CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() };
+            var existingEntity = AbstractTypeFactory<CustomerOrderEntity>.TryCreateInstance().FromModel(previousOwner, new PrimaryKeyResolvingMap());
+            _orderRepositoryMock.Setup(x => x.GetCustomerOrdersByIdsAsync(new[] { id }, It.IsAny<string>())).ReturnsAsync(new[] { existingEntity });
+            var customerToken = PurchasedProductHistoryCacheRegion.CreateChangeToken(new PurchasedProductHistoryRequest { CustomerId = previousOwner.CustomerId });
+            var organizationToken = PurchasedProductHistoryCacheRegion.CreateChangeToken(new PurchasedProductHistoryRequest { OrganizationId = previousOwner.OrganizationId });
+            var service = GetCustomerOrderServiceWithPlatformMemoryCache();
+
+            await service.SaveChangesAsync(new[] { new CustomerOrder { Id = id, CustomerId = Guid.NewGuid().ToString(), OrganizationId = Guid.NewGuid().ToString() } });
+
+            Assert.True(customerToken.HasChanged);
+            Assert.True(organizationToken.HasChanged);
+        }
 
         private CustomerOrderService GetCustomerOrderServiceWithPlatformMemoryCache()
         {
