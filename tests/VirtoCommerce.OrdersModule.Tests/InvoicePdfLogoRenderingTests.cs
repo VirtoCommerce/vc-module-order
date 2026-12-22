@@ -161,42 +161,63 @@ public partial class InvoicePdfLogoRenderingTests
     }
 
     [Fact]
-    public async Task GeneratePdf_WithTicketsExactPayload_NeitherLeaksLocalFileNorReachesMetadataService()
+    public async Task GeneratePdf_WithTicketsExactPayloadShape_NeitherLeaksLocalFileNorReachesMetadataService()
     {
-        // Arrange: the exact payload VCST-7114 itself names - InvoicePdfGenerationTests exercises this same
-        // string, but only ever against a mocked runner; this is the one place it goes through the real,
-        // out-of-process renderer end to end.
-        const string TicketPayload =
-            "<!DOCTYPE html><html><body>" +
-            "<iframe src=\"file:///etc/passwd\"></iframe>" +
-            "<img src=\"http://169.254.169.254/latest/meta-data/\" />" +
-            "</body></html>";
-        var logSpy = new LogSpy();
-        LocalFilteringProxy.Initialize(logSpy);
-        // AllowExternalResources on - the strictest case, since only the address denylist (not merely
-        // "external resources off") can still be relied on to stop the metadata probe here.
-        var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: true, defaultValue: false));
-
-        // Act
-        var pdfBytes = await controller.GeneratePdf(TicketPayload, TestContext.Current.CancellationToken);
-
-        // Assert
-        pdfBytes.Should().NotBeEmpty(
-            "the renderer must actually process this exact document, not fail silently - the negative " +
-            "assertions below would pass vacuously if it never ran");
-        logSpy.Messages.Should().Contain(message => message.Contains("169.254.169.254"),
-            "the cloud metadata probe must reach the filtering proxy's own address denylist, not be resolved " +
-            "or connected to directly by wkhtmltopdf itself");
-
-        if (OperatingSystem.IsLinux())
+        // Arrange: the ticket's own payload shape - an <iframe> reading a local file, plus an <img> probing the
+        // cloud metadata service's link-local address. InvoicePdfGenerationTests exercises this same string
+        // against a mocked runner; this is the one place it goes through the real, out-of-process renderer.
+        //
+        // The ticket's own literal "file:///etc/passwd" isn't used here: a raw string search for its content
+        // in the PDF's bytes would pass even on a real leak, since the PDF's compressed content streams and
+        // glyph-indexed text don't contain that content verbatim. Pointed at a controlled local HTML file
+        // embedding the same 137x59 sentinel image the other tests here check for instead - its dimensions
+        // survive into a rendered PDF's image object even nested inside an <iframe>'s own document, proven
+        // reliable the same way SecretImageWidth/SecretImageHeight already are above.
+        var secretHtmlTempFile = Path.GetTempFileName();
+        var secretHtmlPath = Path.ChangeExtension(secretHtmlTempFile, ".html");
+        File.Move(secretHtmlTempFile, secretHtmlPath);
+        var secretImageTag = $"<img src=\"data:image/png;base64,{Convert.ToBase64String(SecretImagePngBytes)}\">";
+        await File.WriteAllTextAsync(secretHtmlPath, $"<html><body>{secretImageTag}</body></html>", TestContext.Current.CancellationToken);
+        try
         {
-            // Only meaningful where /etc/passwd actually exists - its real content (not a placeholder sentinel
-            // file) is the strongest proof BlockLocalFileAccess stops this exact file:// reference, not just a
-            // substitute one crafted to be easy to detect.
-            var passwdFirstLine = (await File.ReadAllLinesAsync("/etc/passwd", TestContext.Current.CancellationToken))[0];
+            var secretHtmlUri = new Uri(secretHtmlPath).AbsoluteUri;
+            var iframeTag = $"<iframe src=\"{secretHtmlUri}\"></iframe>";
+            var metadataImageTag = "<img src=\"http://169.254.169.254/latest/meta-data/\" />";
+            var html = RenderInvoiceHtml().Replace("</body>", iframeTag + metadataImageTag + "</body>");
+            html.Should().Contain(iframeTag).And.Contain(metadataImageTag,
+                "both injected tags must actually be present in the rendered HTML, or the assertions below " +
+                "would pass vacuously if the template's </body> ever changed (case, whitespace)");
+            var logSpy = new LogSpy();
+            LocalFilteringProxy.Initialize(logSpy);
+            // AllowExternalResources on - the strictest case, since only the address denylist (not merely
+            // "external resources off") can still be relied on to stop the metadata probe here.
+            var controller = CreateController(_realRunner, CreateSettingsManager(storedValue: true, defaultValue: false));
+
+            // Act
+            var pdfBytes = await controller.GeneratePdf(html, TestContext.Current.CancellationToken);
+
+            // Assert
             var pdfText = Encoding.Latin1.GetString(pdfBytes);
-            pdfText.Should().NotContain(passwdFirstLine,
-                "the real /etc/passwd's own content must never reach the rendered PDF");
+            // A positive control: if the renderer hadn't actually run, or couldn't reach this method's own
+            // embedded logo, the negative assertions below would pass vacuously.
+            EmbeddedLogoImageObjectPattern().IsMatch(pdfText).Should().BeTrue(
+                "the invoice's own embedded logo must still render, proving the renderer actually processed " +
+                "this document");
+            ContainsImageObjectWithDimensions(pdfText, SecretImageWidth, SecretImageHeight).Should().BeFalse(
+                "a local file loaded through <iframe src=\"file://...\"> - the ticket's own payload shape - must " +
+                "stay unreachable through BlockLocalFileAccess, found by its embedded sentinel image's own " +
+                "distinctive dimensions rather than a raw string search for file content, which a real leak " +
+                "would not actually surface in the PDF's compressed, glyph-indexed bytes");
+            // Specifically the policy-denial message, not merely one that happens to mention this address: a
+            // filter failure that let the connection attempt through (then failed for some unrelated reason,
+            // e.g. no route) would still mention the same address in its own "could not reach" log line.
+            logSpy.Messages.Should().Contain(message => message.Contains("169.254.169.254") && message.Contains("disallowed address"),
+                "the cloud metadata probe must be refused by the filtering proxy's own address denylist, not " +
+                "merely attempted and failed for some unrelated reason");
+        }
+        finally
+        {
+            File.Delete(secretHtmlPath);
         }
     }
 

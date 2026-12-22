@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -121,7 +122,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 // other failure past this point (e.g. a misconfigured ConversionTimeout large enough to overflow
                 // CancellationTokenSource's own ~49.7-day ceiling) would otherwise leave an already-started
                 // worker process running unsupervised, with nothing left to ever stop it.
-                TryKill(process);
+                await TryKillAsync(process);
                 throw;
             }
         }
@@ -149,7 +150,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
         catch (OperationCanceledException)
         {
-            TryKill(process);
+            await TryKillAsync(process);
             return false;
         }
     }
@@ -194,18 +195,33 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
         }
     }
 
-    private static void TryKill(Process process)
+    // Bounds how long this waits for the OS to actually finish tearing the process down after Kill() returns -
+    // Kill() only requests termination and returns immediately, it does not wait for it. Generous since this
+    // only runs on an already-exceptional path (timeout, cancellation, or another failure).
+    private static readonly TimeSpan KillWaitTimeout = TimeSpan.FromSeconds(10);
+
+    private static async Task TryKillAsync(Process process)
     {
         try
         {
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
+
+                // Not awaited for its own sake - the immediate caller doesn't depend on the process having
+                // actually exited - but ConvertCoreAsync's own `finally` deletes this process's scoped work
+                // directory right after, and its worker's TMP/TEMP/TMPDIR point into that same directory, so a
+                // process that is still tearing down can still hold an open handle there.
+                using var waitCts = new CancellationTokenSource(KillWaitTimeout);
+                await process.WaitForExitAsync(waitCts.Token);
             }
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or OperationCanceledException)
         {
-            // Already exited between the check and the call - nothing to do.
+            // InvalidOperationException: already exited between the check and the call. Win32Exception /
+            // AggregateException: the OS refused or could not complete the kill (e.g. insufficient privileges,
+            // or the process exited mid-kill). OperationCanceledException: KillWaitTimeout elapsed before the
+            // OS finished tearing it down. Either way, there is nothing more this can do about it.
         }
     }
 
