@@ -55,100 +55,130 @@ internal static partial class LocalFilteringProxy
                 client.NoDelay = true;
                 var clientStream = client.GetStream();
 
-                Socks5Request request;
-                using (var setupCts = new CancellationTokenSource(SetupStepTimeout))
-                {
-                    if (!await Socks5Protocol.ReadGreetingAsync(clientStream, setupCts.Token))
-                    {
-                        return;
-                    }
-
-                    await Socks5Protocol.WriteNoAuthReplyAsync(clientStream, setupCts.Token);
-                    request = await Socks5Protocol.ReadConnectRequestAsync(clientStream, setupCts.Token);
-                }
-
+                var request = await ReadRequestAsync(clientStream);
                 if (request == null)
                 {
-                    LogMalformedRequest(_logger);
-
-                    using var malformedCts = new CancellationTokenSource(SetupStepTimeout);
-                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure, malformedCts.Token);
                     return;
                 }
 
-                if (!isAllowedPort(request.Port))
+                using var upstreamClient = await ConnectUpstreamAsync(clientStream, request, isBlockedAddress, isAllowedPort);
+                if (upstreamClient == null)
                 {
-                    LogDeniedByPolicy(_logger, request);
-
-                    using var disallowedPortCts = new CancellationTokenSource(SetupStepTimeout);
-                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, disallowedPortCts.Token);
                     return;
                 }
 
-                IPAddress targetAddress;
-                bool couldResolve;
-                using (var resolveCts = new CancellationTokenSource(SetupStepTimeout))
-                {
-                    (targetAddress, couldResolve) = await ResolveAllowedAddressAsync(request, isBlockedAddress, resolveCts.Token);
-                }
-
-                if (targetAddress == null)
-                {
-                    // Distinguish "resolved, but every address was on the denylist" from "didn't resolve at all" -
-                    // the latter was never actually denied by policy, there was simply nothing to allow or deny.
-                    if (couldResolve)
-                    {
-                        LogDeniedByPolicy(_logger, request);
-                    }
-                    else
-                    {
-                        LogUnresolvable(_logger, request);
-                    }
-
-                    using var deniedCts = new CancellationTokenSource(SetupStepTimeout);
-                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed, deniedCts.Token);
-                    return;
-                }
-
-                using var upstreamClient = new TcpClient();
-                try
-                {
-                    using var connectCts = new CancellationTokenSource(SetupStepTimeout);
-                    await upstreamClient.ConnectAsync(targetAddress, request.Port, connectCts.Token);
-                }
-                catch (Exception ex) when (ex is SocketException or OperationCanceledException)
-                {
-                    LogHostUnreachable(_logger, ex, request);
-
-                    using var unreachableCts = new CancellationTokenSource(SetupStepTimeout);
-                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable, unreachableCts.Token);
-                    return;
-                }
-
-                var upstreamStream = upstreamClient.GetStream();
-
-                using (var successCts = new CancellationTokenSource(SetupStepTimeout))
-                {
-                    await Socks5Protocol.WriteReplyAsync(clientStream, Socks5Protocol.ReplySucceeded, successCts.Token);
-                }
-                using var absoluteTimeout = new CancellationTokenSource(MaxRelayDuration);
-                using var relayTimeout = CancellationTokenSource.CreateLinkedTokenSource(absoluteTimeout.Token);
-                relayTimeout.CancelAfter(RelayTimeout);
-
-                Task[] relayTasks =
-                [
-                    RelayAsync(clientStream, upstreamStream, relayTimeout),
-                    RelayAsync(upstreamStream, clientStream, relayTimeout),
-                ];
-                await Task.WhenAny(relayTasks);
-                await relayTimeout.CancelAsync();
-                await Task.WhenAll(relayTasks);
+                await ReplyAsync(clientStream, Socks5Protocol.ReplySucceeded);
+                await RelayBothDirectionsAsync(clientStream, upstreamClient.GetStream());
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
             {
                 // Either side dropped the connection or the relay timeout fired - nothing left to respond to.
             }
         }
+    }
+
+    // Null means there is nothing to relay: the greeting wasn't SOCKS5, or the request was malformed - the latter
+    // has already been answered here.
+    private static async Task<Socks5Request> ReadRequestAsync(NetworkStream clientStream)
+    {
+        Socks5Request request;
+        using (var setupCts = new CancellationTokenSource(SetupStepTimeout))
+        {
+            if (!await Socks5Protocol.ReadGreetingAsync(clientStream, setupCts.Token))
+            {
+                return null;
+            }
+
+            await Socks5Protocol.WriteNoAuthReplyAsync(clientStream, setupCts.Token);
+            request = await Socks5Protocol.ReadConnectRequestAsync(clientStream, setupCts.Token);
+        }
+
+        if (request == null)
+        {
+            LogMalformedRequest(_logger);
+            await ReplyAsync(clientStream, Socks5Protocol.ReplyGeneralFailure);
+        }
+
+        return request;
+    }
+
+    // Null means the target was refused or unreachable, and the client has already been told so. Otherwise the
+    // caller owns the returned, connected client.
+    private static async Task<TcpClient> ConnectUpstreamAsync(NetworkStream clientStream, Socks5Request request, Func<IPAddress, bool> isBlockedAddress, Func<int, bool> isAllowedPort)
+    {
+        if (!isAllowedPort(request.Port))
+        {
+            LogDeniedByPolicy(_logger, request);
+            await ReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed);
+            return null;
+        }
+
+        IPAddress targetAddress;
+        bool couldResolve;
+        using (var resolveCts = new CancellationTokenSource(SetupStepTimeout))
+        {
+            (targetAddress, couldResolve) = await ResolveAllowedAddressAsync(request, isBlockedAddress, resolveCts.Token);
+        }
+
+        if (targetAddress == null)
+        {
+            // Distinguish "resolved, but every address was on the denylist" from "didn't resolve at all" -
+            // the latter was never actually denied by policy, there was simply nothing to allow or deny.
+            if (couldResolve)
+            {
+                LogDeniedByPolicy(_logger, request);
+            }
+            else
+            {
+                LogUnresolvable(_logger, request);
+            }
+
+            await ReplyAsync(clientStream, Socks5Protocol.ReplyConnectionNotAllowed);
+            return null;
+        }
+
+        var upstreamClient = new TcpClient();
+        try
+        {
+            using var connectCts = new CancellationTokenSource(SetupStepTimeout);
+            await upstreamClient.ConnectAsync(targetAddress, request.Port, connectCts.Token);
+            return upstreamClient;
+        }
+        catch (Exception ex)
+        {
+            upstreamClient.Dispose();
+
+            if (ex is not (SocketException or OperationCanceledException))
+            {
+                throw;
+            }
+
+            LogHostUnreachable(_logger, ex, request);
+            await ReplyAsync(clientStream, Socks5Protocol.ReplyHostUnreachable);
+            return null;
+        }
+    }
+
+    private static async Task ReplyAsync(NetworkStream clientStream, byte reply)
+    {
+        using var replyCts = new CancellationTokenSource(SetupStepTimeout);
+        await Socks5Protocol.WriteReplyAsync(clientStream, reply, replyCts.Token);
+    }
+
+    private static async Task RelayBothDirectionsAsync(NetworkStream clientStream, NetworkStream upstreamStream)
+    {
+        using var absoluteTimeout = new CancellationTokenSource(MaxRelayDuration);
+        using var relayTimeout = CancellationTokenSource.CreateLinkedTokenSource(absoluteTimeout.Token);
+        relayTimeout.CancelAfter(RelayTimeout);
+
+        Task[] relayTasks =
+        [
+            RelayAsync(clientStream, upstreamStream, relayTimeout),
+            RelayAsync(upstreamStream, clientStream, relayTimeout),
+        ];
+        await Task.WhenAny(relayTasks);
+        await relayTimeout.CancelAsync();
+        await Task.WhenAll(relayTasks);
     }
 
     private static async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationTokenSource relayTimeout)

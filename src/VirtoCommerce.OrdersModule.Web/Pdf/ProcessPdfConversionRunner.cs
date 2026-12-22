@@ -93,17 +93,17 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
             process.StartInfo.Environment["TMPDIR"] = workDir.FullName;
 
             process.Start();
-            var stderrTask = process.StandardError.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
             try
             {
-                if (!await WaitForExitOrKillAsync(process, timeout, cancellationToken, _logger))
+                if (!await WaitForExitOrKillAsync(process, timeout, _logger, cancellationToken))
                 {
                     // Bounded the same as the kill attempt itself just made inside WaitForExitOrKillAsync: if
                     // that didn't manage to confirm the process actually exited, its stderr pipe may never
                     // close either, and this would otherwise wait for it forever - hanging the request (and
                     // holding its concurrency slot) instead of surfacing the timeout below.
-                    await ObserveAsync(stderrTask.WaitAsync(KillWaitTimeout));
+                    await ObserveAsync(stderrTask.WaitAsync(KillWaitTimeout, CancellationToken.None));
                     cancellationToken.ThrowIfCancellationRequested();
                     throw new TimeoutException($"PDF generation did not complete within {timeout}.");
                 }
@@ -142,7 +142,7 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
     /// <paramref name="cancellationToken"/> is cancelled first. Internal so the one real (non-mocked) test can
     /// exercise it directly against a hung process.
     /// </summary>
-    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout, CancellationToken cancellationToken = default, ILogger logger = null)
+    internal static async Task<bool> WaitForExitOrKillAsync(Process process, TimeSpan timeout, ILogger logger = null, CancellationToken cancellationToken = default)
     {
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
@@ -318,6 +318,11 @@ public sealed class ProcessPdfConversionRunner : IPdfConversionRunner
                 }
 
                 Directory.Delete(directory, recursive: true);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A concurrent conversion removed its own directory after it was listed above. Not stale, just
+                // gone: GetLastWriteTimeUtc reports a missing path as 1601, which looks older than any threshold.
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

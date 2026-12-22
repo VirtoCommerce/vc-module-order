@@ -27,7 +27,7 @@ public class ProcessPdfConversionRunnerTests
         using var process = StartHangingProcess();
 
         // Act
-        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
+        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromMilliseconds(200), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
         completedInTime.Should().BeFalse("the process never exits on its own - it must be reported as timed out, not succeeded");
@@ -53,7 +53,7 @@ public class ProcessPdfConversionRunnerTests
         process.Start();
 
         // Act
-        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var completedInTime = await ProcessPdfConversionRunner.WaitForExitOrKillAsync(process, TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
         completedInTime.Should().BeTrue();
