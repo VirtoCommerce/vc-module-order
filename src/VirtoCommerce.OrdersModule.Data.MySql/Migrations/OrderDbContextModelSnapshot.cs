@@ -17,7 +17,7 @@ namespace VirtoCommerce.OrdersModule.Data.MySql.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 64);
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
@@ -617,6 +617,8 @@ namespace VirtoCommerce.OrdersModule.Data.MySql.Migrations
                     b.HasIndex("OuterId");
 
                     b.HasIndex("CustomerId", "CreatedDate");
+
+                    b.HasIndex("OrganizationId", "StoreId");
 
                     b.ToTable("CustomerOrder", (string)null);
                 });

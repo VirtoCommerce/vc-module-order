@@ -136,6 +136,8 @@ namespace VirtoCommerce.OrdersModule.Data.Search.Indexed
             foreach (var lineItem in order.Items ?? Enumerable.Empty<LineItem>())
             {
                 IndexDiscounts(lineItem.Discounts, document);
+                document.AddContentString(lineItem.Name);
+                document.AddContentString(lineItem.Sku);
                 document.AddContentString(lineItem.Comment);
             }
 
