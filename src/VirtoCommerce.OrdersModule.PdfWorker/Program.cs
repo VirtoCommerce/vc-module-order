@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using DinkToPdf;
@@ -8,6 +9,11 @@ namespace VirtoCommerce.OrdersModule.PdfWorker;
 
 internal static class Program
 {
+    // wkhtmltopdf 0.12.4 builds its default User-Agent from an application name it reads out of already released
+    // memory on Linux. The header then carries garbage bytes, and many servers answer 400 Bad Request, so the
+    // image is silently missing from the PDF. An explicit value replaces that default.
+    private const string UserAgent = "Mozilla/5.0 (compatible; VirtoCommerce-InvoicePdf)";
+
     private static int Main(string[] args)
     {
         if (args.Length != 1)
@@ -49,6 +55,9 @@ internal static class Program
                         LoadSettings = {
                             BlockLocalFileAccess = true,
                             Proxy = settings.Proxy,
+                            CustomHeaders = new Dictionary<string, string> { ["User-Agent"] = UserAgent },
+                            // Without this the header is sent for the document only, not for its images.
+                            RepeatCustomHeaders = true,
                         },
                     }
                 }

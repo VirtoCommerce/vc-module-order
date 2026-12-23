@@ -16,6 +16,7 @@ internal sealed class RecordingHttpServer : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptLoop;
     private int _hitCount;
+    private string _lastRequest;
 
     private RecordingHttpServer(TcpListener listener)
     {
@@ -33,6 +34,9 @@ internal sealed class RecordingHttpServer : IAsyncDisposable
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
     public bool WasHit => Volatile.Read(ref _hitCount) > 0;
+
+    /// <summary>The raw text of the last request received, one char per byte so no invalid byte is lost.</summary>
+    public string LastRequest => Volatile.Read(ref _lastRequest);
 
     private async Task AcceptLoopAsync(CancellationToken token)
     {
@@ -53,7 +57,7 @@ internal sealed class RecordingHttpServer : IAsyncDisposable
         }
     }
 
-    private static async Task RespondAsync(TcpClient client)
+    private async Task RespondAsync(TcpClient client)
     {
         using (client)
         {
@@ -61,7 +65,8 @@ internal sealed class RecordingHttpServer : IAsyncDisposable
             {
                 var stream = client.GetStream();
                 var requestBuffer = new byte[4096];
-                _ = await stream.ReadAsync(requestBuffer);
+                var read = await stream.ReadAsync(requestBuffer);
+                Volatile.Write(ref _lastRequest, Encoding.Latin1.GetString(requestBuffer, 0, read));
 
                 var body = Encoding.ASCII.GetBytes("<html></html>");
                 var headers = Encoding.ASCII.GetBytes(

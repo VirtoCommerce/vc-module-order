@@ -134,6 +134,24 @@ public class ProcessPdfConversionRunnerTests
     }
 
     [Fact]
+    public async Task ConvertAsync_WhenRequestingExternalResource_SendsAnExplicitUserAgent()
+    {
+        // Arrange: the server doubles as the renderer's HTTP proxy, so it receives the resource request as sent.
+        await using var server = RecordingHttpServer.Start();
+        var runner = new ProcessPdfConversionRunner();
+        const string html = "<html><body><img src=\"http://image.invalid/logo.png\"></body></html>";
+        var settings = new PdfConversionSettings { PaperSize = "A4", ViewportSize = "1024x768", DefaultEncoding = "utf-8", Proxy = $"127.0.0.1:{server.Port}" };
+
+        // Act
+        await runner.ConvertAsync(html, settings, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        // Assert
+        server.LastRequest.Should().Contain("http://image.invalid/logo.png");
+        server.LastRequest.Should().Contain("\r\nUser-Agent: Mozilla/5.0 (compatible; VirtoCommerce-InvoicePdf)\r\n",
+            "wkhtmltopdf's own default carries uninitialized memory on Linux, which many servers reject with 400 Bad Request");
+    }
+
+    [Fact]
     public async Task Worker_WhenRequestHasNoProxy_RefusesToConvert()
     {
         // Arrange: the caller (ProcessPdfConversionRunner) always sets Proxy to one of the two local proxies -
