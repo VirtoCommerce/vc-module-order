@@ -3,7 +3,7 @@
     <id>VirtoCommerce.Orders2</id>
     <version>3.800.0</version>
     <version-tag>demo</version-tag>
-    <platformVersion>3.800.0</platformVersion>
+    <platformVersion>3.1113.0</platformVersion>
     <dependencies>
         <dependency id="VirtoCommerce.Orders" version="3.800.0" />
     </dependencies>
