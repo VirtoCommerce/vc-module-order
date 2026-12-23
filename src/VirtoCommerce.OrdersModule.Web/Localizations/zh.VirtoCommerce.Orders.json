@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "仪表板统计范围（月）",
       "description": "定义仪表板统计计算中包含的月数。默认为12个月"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "允许发票PDF中使用外部资源",
+      "description": "允许发票PDF渲染器从公共地址加载图片（及其他外部资源）；无论如何，内部地址和云元数据地址都将始终被阻止，本地文件访问和JavaScript执行同样如此。在Windows上，此设置不会阻止网络共享（UNC）路径"
     }
   },
   "module": {

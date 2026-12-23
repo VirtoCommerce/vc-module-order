@@ -5,8 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using DinkToPdf;
-using DinkToPdf.Contracts;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Authorization;
@@ -31,11 +29,11 @@ using VirtoCommerce.OrdersModule.Core.Notifications;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.OrdersModule.Data.Authorization;
 using VirtoCommerce.OrdersModule.Data.Caching;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Data;
 using VirtoCommerce.PaymentModule.Model.Requests;
 using VirtoCommerce.Platform.Core.Caching;
-using VirtoCommerce.Platform.Core.Domain;
 using VirtoCommerce.Platform.Core.ChangeLog;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Json;
@@ -64,7 +62,12 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         INotificationSearchService notificationSearchService,
         ICustomerOrderTotalsCalculator totalsCalculator,
         IAuthorizationService authorizationService,
-        IConverter converter,
+        // Lazy, not IPdfConversionRunner directly: the real implementation's DI factory reads
+        // IOptions<HtmlToPdfOptions>.Value (triggering its validation) to size its concurrency limiter, and a
+        // directly-injected dependency is constructed as part of this controller's own construction - a bad
+        // HtmlToPdf config value would then fail every action on this controller, not just the PDF ones. Lazy<T>
+        // defers that construction (and validation) until GeneratePdf actually dereferences .Value.
+        Lazy<IPdfConversionRunner> pdfConversionRunner,
         IConfiguration configuration,
         IOptions<HtmlToPdfOptions> htmlToPdfOptions,
         IOptions<OutputJsonSerializerSettings> outputJsonSerializerSettings,
@@ -642,7 +645,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
         [Route("invoice/{orderNumber}")]
         [Authorize(ModuleConstants.Security.Permissions.DownloadInvoice)]
         [SwaggerFileResponse]
-        public async Task<ActionResult> GetInvoicePdf(string orderNumber)
+        public async Task<ActionResult> GetInvoicePdf(string orderNumber, CancellationToken cancellationToken)
         {
             var order = await customerOrderDataProtectionService.GetByNumberAsync(orderNumber);
             if (order == null)
@@ -667,7 +670,7 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
                 throw new InvalidOperationException("Document could not be rendered because InvoiceEmailNotification template is empty.");
             }
 
-            var result = GeneratePdf(message.Body);
+            var result = await GeneratePdf(message.Body, cancellationToken);
 
             return new FileContentResult(result, "application/pdf");
         }
@@ -774,34 +777,22 @@ namespace VirtoCommerce.OrdersModule.Web.Controllers.Api
             return Content(JsonConvert.SerializeObject(result, outputJsonSerializerSettings.Value), "application/json");
         }
 
-        private byte[] GeneratePdf(string htmlContent)
+        internal async Task<byte[]> GeneratePdf(string htmlContent, CancellationToken cancellationToken = default)
         {
-            var doc = CreatePdfDocument(htmlContent);
-            var result = converter.Convert(doc);
+            var allowExternalResources = await settingsManager.GetValueAsync<bool>(ModuleConstants.Settings.General.InvoicePdfAllowExternalResources);
+            var proxy = allowExternalResources ? LocalFilteringProxy.Address : LocalDenyProxy.Address;
 
-            return result;
-        }
-
-        /// <summary>
-        /// The invoice HTML is rendered from order data, so the converter must not run scripts or read local files.
-        /// </summary>
-        protected virtual HtmlToPdfDocument CreatePdfDocument(string htmlContent)
-        {
-            return new HtmlToPdfDocument
+            var settings = new PdfConversionSettings
             {
-                GlobalSettings = {
-                    PaperSize = EnumUtility.SafeParse(htmlToPdfOptions.Value.PaperSize, PaperKind.A4),
-                    ViewportSize = htmlToPdfOptions.Value.ViewportSize,
-                    DPI = htmlToPdfOptions.Value.DPI
-                },
-                Objects = {
-                    new ObjectSettings {
-                        HtmlContent = htmlContent,
-                        WebSettings = { DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding, MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize, EnableJavascript = false },
-                        LoadSettings = { BlockLocalFileAccess = true },
-                    }
-                }
+                PaperSize = htmlToPdfOptions.Value.PaperSize,
+                ViewportSize = htmlToPdfOptions.Value.ViewportSize,
+                DPI = htmlToPdfOptions.Value.DPI,
+                DefaultEncoding = htmlToPdfOptions.Value.DefaultEncoding,
+                MinimumFontSize = htmlToPdfOptions.Value.MinimumFontSize,
+                Proxy = proxy,
             };
+
+            return await pdfConversionRunner.Value.ConvertAsync(htmlContent, settings, htmlToPdfOptions.Value.ConversionTimeout, cancellationToken);
         }
 
         /// <summary>
