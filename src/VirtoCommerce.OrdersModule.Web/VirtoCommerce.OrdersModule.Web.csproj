@@ -37,9 +37,11 @@
     </SonarQubeSetting>
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" />
     <PackageReference Include="VirtoCommerce.NotificationsModule.TemplateLoader.FileSystem" Version="3.1018.0" />
     <PackageReference Include="VirtoCommerce.PaymentModule.Data" Version="3.1010.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VirtoCommerce.OrdersModule.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
@@ -55,6 +57,19 @@
   </ItemGroup>
   <Target Name="CopyCustomContentOnPublish" AfterTargets="Publish">
     <Copy SourceFiles="@(NotificationTemplates)" DestinationFiles="$(PublishDir)\..\%(Identity)" />
+  </Target>
+  <!-- Publish VirtoCommerce.OrdersModule.PdfWorker (see ProcessPdfConversionRunner) next to this module's own
+       root, like NotificationTemplates/plugins above - never inside bin/, which the platform copies file-by-file
+       into a shared, flattened probing folder (dropping anything not a recognized assembly extension, including
+       the native wkhtmltopdf libraries) rather than as this directory tree. Module.cs's DI registration resolves
+       it via ModuleInfo.FullPhysicalPath, matching where this target places it. -->
+  <ItemGroup>
+    <_PdfWorkerSource Include="..\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj;..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs;..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" />
+  </ItemGroup>
+  <Target Name="PublishPdfWorker" AfterTargets="Publish"
+          Inputs="@(_PdfWorkerSource)"
+          Outputs="$(PublishDir)..\PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.dll">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir)..\PdfWorker&quot;" />
   </Target>
   <!-- Admin Shell plugin: built from vue/ into plugins/admin-shell/ before publish, so vc-build Compress (locally and in CI)
        packs it, as VirtoCommerce.SalesRep builds its storefront plugin. SkipAdminShellPlugin=true leaves it out. -->

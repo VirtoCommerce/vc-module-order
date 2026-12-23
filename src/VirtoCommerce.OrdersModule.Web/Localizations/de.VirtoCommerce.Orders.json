@@ -639,6 +639,10 @@
     "Order.DashboardStatistics.RangeMonths": {
       "title": "Dashboard-Statistik Zeitraum (Monate)",
       "description": "Definiert die Anzahl der Monate, die in die Dashboard-Statistikberechnungen einbezogen werden. Standard ist 12 Monate"
+    },
+    "Order.Invoice.Pdf.AllowExternalResources": {
+      "title": "Externe Ressourcen in Rechnungs-PDF zulassen",
+      "description": "Erlaubt dem Rechnungs-PDF-Renderer, Bilder (und andere externe Ressourcen) von öffentlichen Adressen zu laden; interne Adressen und Cloud-Metadaten-Adressen bleiben in jedem Fall blockiert, ebenso wie der Zugriff auf lokale Dateien und die JavaScript-Ausführung. Unter Windows blockiert diese Einstellung keine Netzwerkfreigabepfade (UNC)"
     }
   },
   "module": {

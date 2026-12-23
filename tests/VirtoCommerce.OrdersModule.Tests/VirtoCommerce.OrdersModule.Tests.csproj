@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="10.1.0">
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
@@ -14,8 +14,6 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Scriban" Version="7.2.5" />
-    
-    
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.v3.runner.console" Version="3.2.2">
       <PrivateAssets>all</PrivateAssets>
@@ -34,5 +32,30 @@
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Core\VirtoCommerce.OrdersModule.Core.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Data\VirtoCommerce.OrdersModule.Data.csproj" />
     <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.Web\VirtoCommerce.OrdersModule.Web.csproj" />
+    <!-- Compile-only reference, so a test can call PdfWorker's own Program.IsEmptyResult directly (see
+         InternalsVisibleTo in that project) - the real worker is still launched as a separate published
+         process everywhere else, via PublishPdfWorkerForTests below, exactly as in production. Aliased: PdfWorker
+         compiles its own copy of PdfConversionRequest/PdfConversionSettings (see its own csproj comment on why
+         it doesn't reference Core), which would otherwise collide with Core's own types this project already
+         references under their shared, unaliased name. -->
+    <ProjectReference Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj" Aliases="PdfWorkerAssembly" />
   </ItemGroup>
+
+  <!-- ProcessPdfConversionRunnerTests needs the real worker next to this project's own output (as in production -
+       see VirtoCommerce.OrdersModule.Web.csproj's PublishPdfWorker), plus HangingTestProcess as a stand-in for a
+       process that never returns. -->
+  <ItemGroup>
+    <_PdfWorkerSource Include="..\..\src\VirtoCommerce.OrdersModule.PdfWorker\Program.cs;..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj;..\..\src\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs;..\..\src\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" />
+    <_HangingTestProcessSource Include="..\HangingTestProcess\Program.cs;..\HangingTestProcess\HangingTestProcess.csproj" />
+  </ItemGroup>
+  <Target Name="PublishPdfWorkerForTests" AfterTargets="Build"
+          Inputs="@(_PdfWorkerSource)"
+          Outputs="$(OutDir)PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.dll">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\..\src\VirtoCommerce.OrdersModule.PdfWorker\VirtoCommerce.OrdersModule.PdfWorker.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)PdfWorker&quot;" />
+  </Target>
+  <Target Name="PublishHangingTestProcessForTests" AfterTargets="Build"
+          Inputs="@(_HangingTestProcessSource)"
+          Outputs="$(OutDir)HangingTestProcess\HangingTestProcess.dll">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\HangingTestProcess\HangingTestProcess.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)HangingTestProcess&quot;" />
+  </Target>
 </Project>

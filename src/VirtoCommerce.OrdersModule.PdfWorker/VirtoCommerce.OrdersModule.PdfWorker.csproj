@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Always launched as "dotnet VirtoCommerce.OrdersModule.PdfWorker.dll" (see ProcessPdfConversionRunner) -
+         a native apphost would only match the build machine's own OS. -->
+    <UseAppHost>false</UseAppHost>
+    <!-- DinkToPdfCopy only ships version-specific RIDs (win7-x64/x86), harmless here. -->
+    <NoWarn>$(NoWarn);NETSDK1206</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Project is not a test project -->
+    <SonarQubeTestProject>false</SonarQubeTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Lets a test call Program's own empty-result check directly - the real wkhtmltopdf binary can't be
+         driven into returning an empty result on demand, so that check needs to be unit-testable in isolation. -->
+    <InternalsVisibleTo Include="VirtoCommerce.OrdersModule.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- ExcludeAssets="native" stops the default publish from also copying the package's own runtimes/<rid>/native
+         folder (every RID it ships, 32-bit included) on top of the flat copy below, which doubled the published
+         size for nothing - GeneratePathProperty's $(PkgDinkToPdfCopy) still resolves to the package cache regardless. -->
+    <PackageReference Include="DinkToPdfCopy" Version="1.0.0" GeneratePathProperty="true" ExcludeAssets="native" />
+  </ItemGroup>
+  <!-- No ProjectReference to Core: this process gets none of the platform host's already-loaded assemblies
+       (it's a separate OS process, not an in-process module), but the real packaged build still applies
+       module.ignore - which assumes every DLL in the module's own tree is loaded in-process and therefore
+       strips platform-shared assemblies like VirtoCommerce.Platform.Core.dll - everywhere in the module,
+       PdfWorker's own folder included. A ProjectReference here would pull that (and its own transitive
+       graph) into PdfWorker's publish output, only for the real build to strip it back out. Compiling the
+       two small, dependency-free DTOs directly avoids depending on Core at all. -->
+  <ItemGroup>
+    <Compile Include="..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionRequest.cs" Link="Model\PdfConversionRequest.cs" />
+    <Compile Include="..\VirtoCommerce.OrdersModule.Core\Model\PdfConversionSettings.cs" Link="Model\PdfConversionSettings.cs" />
+  </ItemGroup>
+
+  <!-- .NET's native-library resolver only finds a dependency sitting flat next to the executable, not in
+       DinkToPdfCopy's nested "runtimes/<rid>/native" folders - copy every OS's flavor flat since the module's
+       deployment target is unknown; each OS's loader only recognizes its own extension. -->
+  <ItemGroup>
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\win7-x64\native\libwkhtmltox.dll" />
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\linux-x64\native\libwkhtmltox.so" />
+    <_DinkToPdfNativeLib Include="$(PkgDinkToPdfCopy)\runtimes\osx-x64\native\libwkhtmltox.dylib" />
+  </ItemGroup>
+  <Target Name="CopyDinkToPdfNativeLibraryFlat" AfterTargets="Build;Publish">
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(OutDir)" Condition="'$(OutDir)' != ''" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_DinkToPdfNativeLib)" DestinationFolder="$(PublishDir)" Condition="'$(PublishDir)' != ''" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

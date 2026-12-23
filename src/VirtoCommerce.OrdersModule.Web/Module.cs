@@ -1,16 +1,15 @@
 using System;
-using System.Threading;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
-using DinkToPdf;
-using DinkToPdf.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using VirtoCommerce.NotificationsModule.Core.Services;
 using VirtoCommerce.NotificationsModule.TemplateLoader.FileSystem;
@@ -33,6 +32,7 @@ using VirtoCommerce.OrdersModule.Data.Services;
 using VirtoCommerce.OrdersModule.Data.SqlServer;
 using VirtoCommerce.OrdersModule.Web.Extensions;
 using VirtoCommerce.OrdersModule.Web.JsonConverters;
+using VirtoCommerce.OrdersModule.Web.Pdf;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.DynamicProperties;
 using VirtoCommerce.Platform.Core.Events;
@@ -127,11 +127,37 @@ namespace VirtoCommerce.OrdersModule.Web
             serviceCollection.AddTransient<IndexPurchasedProductsCustomerOrderChangedEventHandler>();
             serviceCollection.AddTransient<PurchasedProductIndexationSettingChangedEventHandler>();
 
-            serviceCollection.AddSingleton(typeof(IConverter), new SynchronizedConverter(new PdfTools()));
-            serviceCollection.AddOptions<HtmlToPdfOptions>().Configure<IConfiguration>((opts, config) =>
+            serviceCollection.AddSingleton<IPdfConversionRunner>(provider =>
             {
-                config.GetSection("HtmlToPdf").Bind(opts);
+                var workerDllPath = Path.Combine(ModuleInfo.FullPhysicalPath, "PdfWorker", "VirtoCommerce.OrdersModule.PdfWorker.dll");
+                var maxConcurrentConversions = provider.GetRequiredService<IOptions<HtmlToPdfOptions>>().Value.MaxConcurrentConversions;
+                var logger = provider.GetRequiredService<ILogger<ProcessPdfConversionRunner>>();
+                return new ProcessPdfConversionRunner(workerDllPath, maxConcurrentConversions, logger);
             });
+            // Lazy<IPdfConversionRunner>, not the interface itself: OrderModuleController takes this lazily (see
+            // its constructor's own comment) specifically so the factory above - and the options validation it
+            // triggers by reading IOptions<HtmlToPdfOptions>.Value - only runs when GeneratePdf actually
+            // dereferences .Value, not merely because the controller itself was constructed.
+            serviceCollection.AddSingleton(provider => new Lazy<IPdfConversionRunner>(provider.GetRequiredService<IPdfConversionRunner>));
+            serviceCollection.AddOptions<HtmlToPdfOptions>()
+                .Configure<IConfiguration>((opts, config) =>
+                {
+                    config.GetSection("HtmlToPdf").Bind(opts);
+                })
+                .Validate(opts => opts.ConversionTimeout > TimeSpan.Zero, "HtmlToPdf:ConversionTimeout must be a positive timeout.")
+                // A config binder reads a bare number like "60" as 60 days, not 60 seconds - the kind of typo
+                // this value can't otherwise reject, since it is still "positive". An upper bound well below
+                // CancellationTokenSource's own ~49.7-day ceiling (its constructor throws past that, since it
+                // stores the delay as milliseconds in a uint) turns a mistyped value into a clear validation
+                // error instead of ArgumentOutOfRangeException from deep inside a conversion. This still isn't
+                // caught at application startup - IPdfConversionRunner is resolved lazily (see
+                // OrderModuleController's own Lazy<IPdfConversionRunner> constructor parameter), so the error
+                // surfaces only on the first invoice request, not before - but still before that request's own
+                // worker process is ever started: GeneratePdf reads HtmlToPdfOptions.Value (triggering this
+                // validation) while building the conversion's settings, strictly before it calls
+                // IPdfConversionRunner.ConvertAsync, which is the only thing that launches a worker process.
+                .Validate(opts => opts.ConversionTimeout < TimeSpan.FromHours(24), "HtmlToPdf:ConversionTimeout must be less than 24 hours.")
+                .Validate(opts => opts.MaxConcurrentConversions > 0, "HtmlToPdf:MaxConcurrentConversions must be a positive number.");
 
             serviceCollection.AddTransient<IIndexedCustomerOrderSearchService, IndexedCustomerOrderSearchService>();
 
@@ -169,6 +195,22 @@ namespace VirtoCommerce.OrdersModule.Web
         public void PostInitialize(IApplicationBuilder appBuilder)
         {
             _appBuilder = appBuilder;
+
+            var loggerFactory = appBuilder.ApplicationServices.GetRequiredService<ILoggerFactory>();
+            LocalDenyProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalDenyProxy).FullName));
+            LocalFilteringProxy.Initialize(loggerFactory.CreateLogger(typeof(LocalFilteringProxy).FullName));
+
+            // A conversion's own scoped work directory is deleted once ConvertCoreAsync finishes - but only by
+            // that same platform process. If the platform crashes or is killed outright while a conversion is in
+            // flight, its still-running worker process finishes the conversion on its own and exits normally,
+            // leaving the invoice's HTML and rendered PDF behind in the shared system temp folder indefinitely.
+            // Age-gated, not "every directory found here is a leftover": with two platform instances (or an IIS
+            // recycle starting a new process before the old one has fully stopped) sharing the same system temp
+            // folder, a directory here can legitimately belong to a conversion that is still genuinely in flight
+            // on another process. ProcessPdfConversionRunner runs this same cleanup again before each
+            // conversion, so a crash this early pass is still too fresh to remove gets caught on the next
+            // request instead of waiting for another restart.
+            ProcessPdfConversionRunner.CleanUpStaleScopedTempDirectories(loggerFactory.CreateLogger(typeof(Module).FullName));
 
             var dynamicPropertyRegistrar = appBuilder.ApplicationServices.GetRequiredService<IDynamicPropertyRegistrar>();
             dynamicPropertyRegistrar.RegisterType<CustomerOrder>();
