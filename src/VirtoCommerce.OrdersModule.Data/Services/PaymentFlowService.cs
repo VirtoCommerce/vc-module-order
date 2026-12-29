@@ -161,10 +161,8 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             paymentInfo.Payment.Refunds ??= new List<Refund>();
 
             // Allows to Update and Retry Rejected Refund document.
-            // Without a transaction ID, a refund that is not rejected can be another one with a result still unknown.
             var refund = paymentInfo.Payment.Refunds.FirstOrDefault(r => r.TransactionId == request.TransactionId
-                && r.Status != nameof(RefundStatus.Processed)
-                && (r.Status == nameof(RefundStatus.Rejected) || !string.IsNullOrEmpty(request.TransactionId)));
+                && CanReuseDocument(r.Status, r.TransactionId, nameof(RefundStatus.Processed), nameof(RefundStatus.Rejected)));
 
             if (refund != null)
             {
@@ -344,10 +342,8 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             paymentInfo.Payment.Captures ??= new List<Capture>();
 
             // Allows to Update and Retry Rejected Capture document.
-            // Without a transaction ID, a capture that is not rejected can be another one with a result still unknown.
             var capture = paymentInfo.Payment.Captures.FirstOrDefault(c => c.TransactionId == request.TransactionId
-                && c.Status != nameof(CaptureStatus.Processed)
-                && (c.Status == nameof(CaptureStatus.Rejected) || !string.IsNullOrEmpty(request.TransactionId)));
+                && CanReuseDocument(c.Status, c.TransactionId, nameof(CaptureStatus.Processed), nameof(CaptureStatus.Rejected)));
 
             if (capture != null)
             {
@@ -527,6 +523,15 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             result.Store = await storeService.GetByIdAsync(result.CustomerOrder?.StoreId, nameof(StoreResponseGroup.StoreInfo));
 
             return result;
+        }
+
+        /// <summary>
+        /// A rejected document can be sent again. One still waiting for its result can be too, but only when its transaction ID
+        /// says it is the same operation: without the ID it can be another one.
+        /// </summary>
+        private static bool CanReuseDocument(string status, string transactionId, string processedStatus, string rejectedStatus)
+        {
+            return status == rejectedStatus || (status != processedStatus && !string.IsNullOrEmpty(transactionId));
         }
 
         /// <summary>
