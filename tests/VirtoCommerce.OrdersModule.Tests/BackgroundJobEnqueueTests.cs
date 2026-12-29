@@ -93,7 +93,7 @@ namespace VirtoCommerce.OrdersModule.Tests
         {
             //Arrange
             using var capture = new EnqueueCapture();
-            var handler = new CancelPaymentOrderChangedEventHandler(Mock.Of<ICustomerOrderService>());
+            var handler = CreateCancelPaymentHandler();
 
             var oldOrder = new CustomerOrder { Id = "order1", IsCancelled = false, InPayments = [] };
             var newOrder = new CustomerOrder
@@ -119,7 +119,7 @@ namespace VirtoCommerce.OrdersModule.Tests
         {
             //Arrange
             using var capture = new EnqueueCapture();
-            var handler = new CancelPaymentOrderChangedEventHandler(Mock.Of<ICustomerOrderService>());
+            var handler = CreateCancelPaymentHandler();
 
             var order = new CustomerOrder { Id = "order1", IsCancelled = false, InPayments = [] };
 
@@ -224,7 +224,7 @@ namespace VirtoCommerce.OrdersModule.Tests
             //Arrange
             // The job handlers are pure delegation: the logic stays on the event handler, which also remains the
             // target of background jobs enqueued by an earlier version. One of them is covered as a representative.
-            var eventHandlerMock = new Mock<CancelPaymentOrderChangedEventHandler>(Mock.Of<ICustomerOrderService>());
+            var eventHandlerMock = new Mock<CancelPaymentOrderChangedEventHandler>(Mock.Of<ICustomerOrderService>(), null, null, null);
             var jobArguments = new[] { new PaymentToCancelJobArgument { CustomerOrderId = "order1", PaymentId = "payment1" } };
 
             eventHandlerMock
@@ -239,6 +239,11 @@ namespace VirtoCommerce.OrdersModule.Tests
 
             //Assert
             eventHandlerMock.Verify(x => x.TryToCancelOrderPaymentsAsync(jobArguments), Times.Once);
+        }
+
+        private static CancelPaymentOrderChangedEventHandler CreateCancelPaymentHandler()
+        {
+            return new CancelPaymentOrderChangedEventHandler(Mock.Of<ICustomerOrderService>(), distributedLockService: null, lockOptions: null, logger: null);
         }
 
         private static ISettingsManager CreateSettingsManager(bool enabled)
