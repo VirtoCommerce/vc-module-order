@@ -56,7 +56,7 @@ namespace VirtoCommerce.OrdersModule.Tests
         /// </summary>
         public class CancelPaymentOrderChangedEventHandlerMock : CancelPaymentOrderChangedEventHandler
         {
-            public CancelPaymentOrderChangedEventHandlerMock(ICustomerOrderService customerOrderService) : base(customerOrderService)
+            public CancelPaymentOrderChangedEventHandlerMock(ICustomerOrderService customerOrderService) : base(customerOrderService, distributedLockService: null, lockOptions: null, logger: null)
             {
             }
 

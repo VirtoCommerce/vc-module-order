@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -31,6 +32,9 @@ namespace VirtoCommerce.OrdersModule.Data.Services
     {
         private readonly PaymentDistributedLockOptions _lockOptions = paymentDistributedLockOptions.Value;
 
+        // The number of the refund or capture document created for each request: the transaction ID can be empty or reused.
+        private readonly ConditionalWeakTable<OrderPaymentRequest, string> _documentNumbers = [];
+
         protected virtual string[] CaptureRuleSets => [PaymentRequestValidator.DefaultRuleSet, PaymentRequestValidator.CaptureRuleSet];
         protected virtual string[] RefundRuleSets => [PaymentRequestValidator.DefaultRuleSet, PaymentRequestValidator.RefundRuleSet];
 
@@ -53,7 +57,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
 
             return string.IsNullOrEmpty(partKey)
                 ? throw new InvalidOperationException("Unable to determine lock resource key: the parameter was not passed or the object was not found.")
-                : $"{nameof(CustomerOrder)}:{partKey}";
+                : OrderPaymentLock.GetResourceKey(partKey);
         }
 
         #region Refund
@@ -158,7 +162,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
 
             // Allows to Update and Retry Rejected Refund document.
             var refund = paymentInfo.Payment.Refunds.FirstOrDefault(r => r.TransactionId == request.TransactionId
-                && r.Status != nameof(RefundStatus.Processed));
+                && CanReuseDocument(r.Status, r.TransactionId, nameof(RefundStatus.Processed), nameof(RefundStatus.Rejected)));
 
             if (refund != null)
             {
@@ -170,7 +174,12 @@ namespace VirtoCommerce.OrdersModule.Data.Services
                 paymentInfo.Payment.Refunds.Add(refund);
             }
 
-            await customerOrderService.SaveChangesAsync([paymentInfo.CustomerOrder]);
+            using (RefundFlowScope.Begin())
+            {
+                await customerOrderService.SaveChangesAsync([paymentInfo.CustomerOrder]);
+            }
+
+            _documentNumbers.AddOrUpdate(request, refund.Number);
 
             result.Succeeded = true;
 
@@ -245,7 +254,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             var result = AbstractTypeFactory<RefundOrderPaymentResult>.TryCreateInstance();
 
             var paymentInfo = await GetPaymentInfoAsync(request, RefundAllowedPaymentStatuses);
-            var refund = paymentInfo.Payment.Refunds.First(c => c.TransactionId == request.TransactionId);
+            var refund = GetDocument(request, paymentInfo.Payment.Refunds.Where(x => x.TransactionId == request.TransactionId), nameof(RefundStatus.Pending));
 
             if (refundResult.IsSuccess)
             {
@@ -334,7 +343,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
 
             // Allows to Update and Retry Rejected Capture document.
             var capture = paymentInfo.Payment.Captures.FirstOrDefault(c => c.TransactionId == request.TransactionId
-                && c.Status != nameof(CaptureStatus.Processed));
+                && CanReuseDocument(c.Status, c.TransactionId, nameof(CaptureStatus.Processed), nameof(CaptureStatus.Rejected)));
 
             if (capture != null)
             {
@@ -348,6 +357,8 @@ namespace VirtoCommerce.OrdersModule.Data.Services
 
             await customerOrderService.SaveChangesAsync([paymentInfo.CustomerOrder]);
 
+            _documentNumbers.AddOrUpdate(request, capture.Number);
+
             result.Succeeded = true;
 
             return result;
@@ -358,7 +369,7 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             var result = AbstractTypeFactory<CaptureOrderPaymentResult>.TryCreateInstance();
 
             var paymentInfo = await GetPaymentInfoAsync(request, CaptureAllowedPaymentStatuses);
-            var capture = paymentInfo.Payment.Captures.First(c => c.TransactionId == request.TransactionId);
+            var capture = GetDocument(request, paymentInfo.Payment.Captures.Where(x => x.TransactionId == request.TransactionId), nameof(CaptureStatus.Pending));
 
             if (captureResult.IsSuccess)
             {
@@ -512,6 +523,29 @@ namespace VirtoCommerce.OrdersModule.Data.Services
             result.Store = await storeService.GetByIdAsync(result.CustomerOrder?.StoreId, nameof(StoreResponseGroup.StoreInfo));
 
             return result;
+        }
+
+        /// <summary>
+        /// A rejected document can be sent again. One still waiting for its result can be too, but only when its transaction ID
+        /// says it is the same operation: without the ID it can be another one.
+        /// </summary>
+        private static bool CanReuseDocument(string status, string transactionId, string processedStatus, string rejectedStatus)
+        {
+            return status == rejectedStatus || (status != processedStatus && !string.IsNullOrEmpty(transactionId));
+        }
+
+        /// <summary>
+        /// The document created for the request. When it is not known (the document was created by an overridden method or by
+        /// another instance of the service), the latest one still waiting for a result.
+        /// </summary>
+        private T GetDocument<T>(OrderPaymentRequest request, IEnumerable<T> documents, string pendingStatus)
+            where T : OrderOperation
+        {
+            var candidates = documents.ToList();
+            var isKnown = _documentNumbers.TryGetValue(request, out var number) && !string.IsNullOrEmpty(number);
+
+            return (isKnown ? candidates.FirstOrDefault(x => x.Number == number) : null)
+                ?? candidates.OrderByDescending(x => x.Status == pendingStatus).ThenByDescending(x => x.CreatedDate).First();
         }
 
         private static void FillPaymentRequestBase(OrderPaymentInfo paymentInfo, PaymentRequestBase result)
